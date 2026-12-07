@@ -8,40 +8,41 @@ This document describes the coding standards for the Dinnerparty project. Most r
 
 Formatting is handled by **Prettier** and applied automatically on every commit. The full config lives in `.prettierrc`. Key settings:
 
-| Setting | Value |
-|---|---|
-| Quotes | Double quotes (`"`) |
-| Semicolons | Required |
-| Indentation | 2 spaces (no tabs) |
-| Line length | 100 characters |
+| Setting         | Value                                           |
+| --------------- | ----------------------------------------------- |
+| Quotes          | Double quotes (`"`)                             |
+| Semicolons      | Required                                        |
+| Indentation     | 2 spaces (no tabs)                              |
+| Line length     | 100 characters                                  |
 | Trailing commas | ES5 (objects, arrays — not function parameters) |
-| Line endings | LF |
+| Line endings    | LF                                              |
 
 ## Naming Conventions
 
 ### Client (`client/`)
 
-| Identifier | Convention | Example |
-|---|---|---|
-| Variables | `camelCase` | `recipeList`, `isLoading` |
-| Constants | `UPPER_CASE` | `MAX_RETRIES` |
-| Functions / utilities | `camelCase` | `formatDate()`, `fetchRecipes()` |
-| React components | `PascalCase` | `RecipeCard`, `SidebarLayout` |
-| Types, interfaces, classes, enums | `PascalCase` | `RecipeFormData`, `UserRole` |
-| Object properties | `camelCase` or `snake_case` | `createdAt`, `miami_vice` |
-| Unused parameters | Prefix with `_` | `_unusedParam` |
+| Identifier                        | Convention                  | Example                          |
+| --------------------------------- | --------------------------- | -------------------------------- |
+| Variables                         | `camelCase`                 | `recipeList`, `isLoading`        |
+| Constants                         | `UPPER_CASE`                | `MAX_RETRIES`                    |
+| Functions / utilities             | `camelCase`                 | `formatDate()`, `fetchRecipes()` |
+| React components                  | `PascalCase`                | `RecipeCard`, `SidebarLayout`    |
+| Types, interfaces, classes, enums | `PascalCase`                | `RecipeFormData`, `UserRole`     |
+| Object properties                 | `camelCase` or `snake_case` | `createdAt`, `miami_vice`        |
+| Unused parameters                 | Prefix with `_`             | `_unusedParam`                   |
 
 ### Server (`server/`)
 
-| Identifier | Convention | Example |
-|---|---|---|
-| Variables | `camelCase` | `userId`, `tokenExpiry` |
-| Constants | `UPPER_CASE` | `SALT_ROUNDS` |
-| Functions | `camelCase` | `verifyToken()`, `hashPassword()` |
-| Mongoose models / classes | `PascalCase` | `Recipe`, `User` |
-| Types, interfaces, enums | `PascalCase` | `AuthPayload`, `UserRole` |
-| Object properties | `camelCase` or `UPPER_CASE` | `createdAt`, `JWT_SECRET` |
-| Unused parameters | Prefix with `_` | `_req` |
+| Identifier                            | Convention                  | Example                           |
+| ------------------------------------- | --------------------------- | --------------------------------- |
+| Variables                             | `camelCase`                 | `userId`, `tokenExpiry`           |
+| Constants                             | `UPPER_CASE`                | `SALT_ROUNDS`                     |
+| Functions                             | `camelCase`                 | `verifyToken()`, `hashPassword()` |
+| Classes                               | `PascalCase`                | `RecipeService`, `DynamoTable`    |
+| Types, interfaces, enums              | `PascalCase`                | `AuthPayload`, `UserRole`         |
+| Object properties                     | `camelCase` or `UPPER_CASE` | `createdAt`, `SESSION_SECRET`     |
+| Object literals passed to the AWS SDK | `PascalCase` allowed        | `{ TableName, Key }`              |
+| Unused parameters                     | Prefix with `_`             | `_req`                            |
 
 **Note:** Property keys that are not valid JS identifiers (e.g. `"Content-Type"`, `"/api"`) are exempt from naming rules.
 

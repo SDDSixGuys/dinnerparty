@@ -8,6 +8,8 @@ interface State {
   hasError: boolean;
 }
 
+/** Last-resort fallback. Sits outside the providers, so it styles itself with the theme's CSS
+ * variables (already applied by theme-boot.js) rather than context. */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false };
 
@@ -18,36 +20,14 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div
-          style={{
-            minHeight: "100vh",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            fontFamily: "system-ui, sans-serif",
-            padding: "2rem",
-            textAlign: "center",
-          }}
-        >
-          <h2 style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: "0.5rem" }}>
-            Something went wrong
-          </h2>
-          <p style={{ color: "#666", marginBottom: "1.5rem" }}>
-            Please refresh the page to continue.
-          </p>
+        <div className="flex min-h-dvh flex-col items-center justify-center bg-bg p-8 text-center text-fg">
+          <h1 className="text-2xl font-semibold">Something went wrong</h1>
+          <p className="mt-2 mb-6 text-muted">Reload the page to pick up where you left off.</p>
           <button
             onClick={() => window.location.reload()}
-            style={{
-              padding: "0.5rem 1.5rem",
-              borderRadius: "0.375rem",
-              border: "1px solid #d1d5db",
-              background: "#fff",
-              cursor: "pointer",
-              fontSize: "0.875rem",
-            }}
+            className="min-h-11 rounded-xl bg-btn px-6 font-semibold text-btn-fg"
           >
-            Refresh page
+            Reload page
           </button>
         </div>
       );

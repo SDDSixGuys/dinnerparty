@@ -1,35 +1,27 @@
-import { Request, Response, NextFunction } from "express";
-import { RecipeService } from "../services/RecipeService";
+import type { NextFunction, Request, Response } from "express";
+import type { RecipeService } from "../services/RecipeService";
+
+const csv = (val?: string) =>
+  val
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 export class RecipeController {
-  constructor(private recipeService: RecipeService) {}
+  constructor(private readonly recipeService: RecipeService) {}
 
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const { q, folderId, tagId, isFavorite, difficulty, cuisine, course, maxTotalTime } =
-        req.query as Record<string, string>;
-
-      const parseArray = (val?: string) =>
-        val
-          ? val
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : undefined;
-
-      const recipes = await this.recipeService.list({
-        userId,
-        q,
-        folderId,
-        tagId,
-        isFavorite: typeof isFavorite === "string" ? isFavorite === "true" : undefined,
-        difficulty: parseArray(difficulty),
-        cuisine: parseArray(cuisine),
-        course: parseArray(course),
-        maxTotalTime: maxTotalTime ? parseInt(maxTotalTime, 10) : undefined,
+      const q = req.query as Record<string, string | number | undefined>;
+      const recipes = await this.recipeService.list(req.user!.userId, {
+        q: q.q as string | undefined,
+        folderId: q.folderId as string | undefined,
+        isFavorite: q.isFavorite === undefined ? undefined : q.isFavorite === "true",
+        difficulty: csv(q.difficulty as string | undefined),
+        cuisine: csv(q.cuisine as string | undefined),
+        course: csv(q.course as string | undefined),
+        maxTotalTime: q.maxTotalTime as number | undefined,
       });
-
       res.json({ recipes });
     } catch (err) {
       next(err);
@@ -38,8 +30,7 @@ export class RecipeController {
 
   get = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const recipe = await this.recipeService.get(req.params.id as string, req.user!.userId);
-      res.json({ recipe });
+      res.json({ recipe: await this.recipeService.get(String(req.params.id), req.user!.userId) });
     } catch (err) {
       next(err);
     }
@@ -47,11 +38,7 @@ export class RecipeController {
 
   create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const body = { ...(req.body ?? {}) };
-      delete body.userId;
-
-      const recipe = await this.recipeService.create(body, userId);
+      const recipe = await this.recipeService.create(req.body, req.user!.userId);
       res.status(201).json({ recipe });
     } catch (err) {
       next(err);
@@ -60,8 +47,17 @@ export class RecipeController {
 
   importFromUrl = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { url } = req.body as { url?: string };
-      const recipe = await this.recipeService.importFromUrl(url!, req.user!.userId);
+      const recipe = await this.recipeService.importFromUrl(req.body.url, req.user!.userId);
+      res.status(201).json({ recipe });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  importFromText = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { text, sourceUrl } = req.body as { text: string; sourceUrl?: string };
+      const recipe = await this.recipeService.importFromText(text, req.user!.userId, sourceUrl);
       res.status(201).json({ recipe });
     } catch (err) {
       next(err);
@@ -70,11 +66,11 @@ export class RecipeController {
 
   update = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const updates = { ...(req.body ?? {}) };
-      delete updates.userId;
-
-      const recipe = await this.recipeService.update(req.params.id as string, userId, updates);
+      const recipe = await this.recipeService.update(
+        String(req.params.id),
+        req.user!.userId,
+        req.body
+      );
       res.json({ recipe });
     } catch (err) {
       next(err);
@@ -83,8 +79,8 @@ export class RecipeController {
 
   delete = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      await this.recipeService.delete(req.params.id as string, req.user!.userId);
-      res.json({ message: "Deleted" });
+      await this.recipeService.delete(String(req.params.id), req.user!.userId);
+      res.status(204).end();
     } catch (err) {
       next(err);
     }

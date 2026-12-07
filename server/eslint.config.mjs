@@ -14,6 +14,10 @@ export default defineConfig([
       globals: globals.node,
     },
     rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", ignoreRestSiblings: true },
+      ],
       "@typescript-eslint/naming-convention": [
         "error",
         // Default: camelCase for everything not covered below
@@ -26,13 +30,21 @@ export default defineConfig([
         },
         // Parameters: camelCase, leading underscore allowed for intentionally unused params
         { selector: "parameter", format: ["camelCase"], leadingUnderscore: "allow" },
-        // Imports: camelCase or PascalCase (Mongoose models etc. are PascalCase)
+        // Imports: camelCase or PascalCase (classes, SDK commands)
         { selector: "import", format: ["camelCase", "PascalCase"] },
         // Object properties: camelCase or UPPER_CASE (env var objects) for valid identifier names
         {
           selector: "property",
           filter: { regex: "^[a-zA-Z_][a-zA-Z0-9_]*$", match: true },
           format: ["camelCase", "UPPER_CASE"],
+          leadingUnderscore: "allow",
+        },
+        // Object literals passed to the AWS SDK use its PascalCase parameter names
+        // (TableName, Key, Bucket, ...). Also covers DynamoDB's PK/SK key attributes.
+        {
+          selector: "objectLiteralProperty",
+          filter: { regex: "^[a-zA-Z_][a-zA-Z0-9_]*$", match: true },
+          format: ["camelCase", "UPPER_CASE", "PascalCase"],
           leadingUnderscore: "allow",
         },
         // Skip format enforcement for non-identifier property keys (e.g. "Content-Type")

@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.github
+.husky
+.claude
+.vscode
+.idea
+**/.DS_Store
+**/*.log
+infra
+docs
+coverage
+revamp.md

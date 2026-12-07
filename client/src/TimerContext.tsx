@@ -1,12 +1,15 @@
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
-import { useTheme } from "./ThemeContext";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { BellRing } from "lucide-react";
 
-interface Timer {
+export interface Timer {
   id: string;
   label: string;
   totalSeconds: number;
   secondsLeft: number;
   isActive: boolean;
+  /** Wall-clock end time while running. Counting from this keeps timers accurate even when
+   * the browser throttles intervals (backgrounded tab, locked phone). */
+  endsAt: number | null;
 }
 
 interface TimerContextType {
@@ -14,6 +17,7 @@ interface TimerContextType {
   startTimer: (id: string, label: string, minutes: number) => void;
   toggleTimer: (id: string) => void;
   resetTimer: (id: string) => void;
+  removeTimer: (id: string) => void;
   dismissAlarm: () => void;
   alarmTimerId: string | null;
 }
@@ -23,6 +27,7 @@ const TimerContext = createContext<TimerContextType>({
   startTimer: () => {},
   toggleTimer: () => {},
   resetTimer: () => {},
+  removeTimer: () => {},
   dismissAlarm: () => {},
   alarmTimerId: null,
 });
@@ -33,7 +38,6 @@ export function useTimers() {
 }
 
 export function TimerProvider({ children }: { children: React.ReactNode }) {
-  const { theme } = useTheme();
   const [timers, setTimers] = useState<Timer[]>([]);
   const [alarmTimerId, setAlarmTimerId] = useState<string | null>(null);
 
@@ -74,11 +78,9 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
 
   const playAlarm = useCallback(() => {
     beepCountRef.current = 0;
+    void audioCtxRef.current?.resume().catch(() => undefined);
     const doBeep = () => {
-      const pos = beepCountRef.current % 4;
-      if (pos < 3) {
-        playTone();
-      }
+      if (beepCountRef.current % 4 < 3) playTone();
       beepCountRef.current += 1;
     };
     doBeep();
@@ -87,6 +89,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
       stopAlarmSound();
       setAlarmTimerId(null);
     }, 60000);
+    navigator.vibrate?.([300, 150, 300, 150, 300]);
   }, [playTone, stopAlarmSound]);
 
   const dismissAlarm = useCallback(() => {
@@ -97,87 +100,136 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     setAlarmTimerId(null);
   }, [alarmTimerId, stopAlarmSound]);
 
-  // Tick active timers every second
-  useEffect(() => {
-    const hasActive = timers.some((t) => t.isActive && t.secondsLeft > 0);
-    if (!hasActive) return;
+  useEffect(() => stopAlarmSound, [stopAlarmSound]);
 
-    const interval = setInterval(() => {
+  // Recompute remaining time from the end timestamp while any timer runs.
+  const hasActive = timers.some((t) => t.isActive);
+  useEffect(() => {
+    if (!hasActive) return;
+    const tick = () => {
+      const now = Date.now();
       setTimers((prev) =>
         prev.map((t) => {
-          if (!t.isActive || t.secondsLeft <= 0) return t;
-          return { ...t, secondsLeft: t.secondsLeft - 1 };
+          if (!t.isActive || t.endsAt === null) return t;
+          const secondsLeft = Math.max(0, Math.ceil((t.endsAt - now) / 1000));
+          return secondsLeft === t.secondsLeft ? t : { ...t, secondsLeft };
         })
       );
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [timers]);
+    };
+    const interval = setInterval(tick, 250);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [hasActive]);
 
   // Detect when a timer hits zero
   useEffect(() => {
     const finished = timers.find((t) => t.isActive && t.secondsLeft === 0);
     if (finished && !alarmTimerId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setTimers((prev) => prev.map((t) => (t.id === finished.id ? { ...t, isActive: false } : t)));
+      setTimers((prev) =>
+        prev.map((t) => (t.id === finished.id ? { ...t, isActive: false, endsAt: null } : t))
+      );
       setAlarmTimerId(finished.id);
       playAlarm();
     }
   }, [timers, alarmTimerId, playAlarm]);
 
   const startTimer = useCallback((id: string, label: string, minutes: number) => {
+    // Created inside the tap handler so iOS allows the alarm to play later.
     if (!audioCtxRef.current) {
-      audioCtxRef.current = new AudioContext();
+      try {
+        audioCtxRef.current = new AudioContext();
+      } catch {
+        // No Web Audio: the alarm still shows visually.
+      }
     }
+    const now = Date.now();
     setTimers((prev) => {
       const existing = prev.find((t) => t.id === id);
       if (existing) {
-        return prev.map((t) => (t.id === id ? { ...t, isActive: true } : t));
+        return prev.map((t) =>
+          t.id === id ? { ...t, isActive: true, endsAt: now + t.secondsLeft * 1000 } : t
+        );
       }
+      const totalSeconds = Math.round(minutes * 60);
       return [
         ...prev,
-        { id, label, totalSeconds: minutes * 60, secondsLeft: minutes * 60, isActive: true },
+        {
+          id,
+          label,
+          totalSeconds,
+          secondsLeft: totalSeconds,
+          isActive: true,
+          endsAt: now + totalSeconds * 1000,
+        },
       ];
     });
   }, []);
 
   const toggleTimer = useCallback((id: string) => {
-    setTimers((prev) => prev.map((t) => (t.id === id ? { ...t, isActive: !t.isActive } : t)));
+    const now = Date.now();
+    setTimers((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        if (t.isActive) return { ...t, isActive: false, endsAt: null };
+        return { ...t, isActive: true, endsAt: now + t.secondsLeft * 1000 };
+      })
+    );
   }, []);
 
   const resetTimer = useCallback((id: string) => {
     setTimers((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, secondsLeft: t.totalSeconds, isActive: false } : t))
+      prev.map((t) =>
+        t.id === id ? { ...t, secondsLeft: t.totalSeconds, isActive: false, endsAt: null } : t
+      )
     );
+  }, []);
+
+  const removeTimer = useCallback((id: string) => {
+    setTimers((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const alarmTimer = timers.find((t) => t.id === alarmTimerId);
 
   return (
     <TimerContext.Provider
-      value={{ timers, startTimer, toggleTimer, resetTimer, dismissAlarm, alarmTimerId }}
+      value={{
+        timers,
+        startTimer,
+        toggleTimer,
+        resetTimer,
+        removeTimer,
+        dismissAlarm,
+        alarmTimerId,
+      }}
     >
       {children}
 
       {/* Global alarm overlay */}
       {alarmTimer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40 backdrop-blur-md">
-          <div
-            className="w-full max-w-sm p-10 rounded-xl shadow-2xl text-center"
-            style={{ background: theme.card, border: `1px solid ${theme.border}` }}
-          >
-            <h2 className="text-xl font-medium mb-2" style={{ color: theme.text }}>
-              Timer Complete
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="timer-alarm-title"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-6 backdrop-blur-md"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-line bg-card p-8 text-center shadow-2xl">
+            <div className="mx-auto mb-5 grid size-16 animate-pulse place-items-center rounded-full bg-accent/15 text-accent">
+              <BellRing className="size-8" aria-hidden />
+            </div>
+            <h2 id="timer-alarm-title" className="text-2xl font-semibold">
+              Time's up
             </h2>
-            <p className="text-sm mb-8" style={{ color: theme.textMuted }}>
-              {alarmTimer.label}
-            </p>
+            <p className="mt-2 text-muted">{alarmTimer.label}</p>
             <button
+              autoFocus
               onClick={dismissAlarm}
-              className="w-full py-3 rounded-lg font-semibold tracking-wide transition-all active:scale-95 cursor-pointer"
-              style={{ background: theme.buttonBg, color: theme.buttonText }}
+              className="mt-8 min-h-14 w-full rounded-2xl bg-btn text-lg font-semibold text-btn-fg transition-transform active:scale-95"
             >
-              DISMISS
+              Dismiss
             </button>
           </div>
         </div>

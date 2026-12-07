@@ -33,3 +33,19 @@ coverage/
 
 # Claude Code
 .claude/
+
+# Never commit real environment files or credentials (examples are fine)
+.env
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# iCloud Drive conflict copies (this repo lives on an iCloud-synced Desktop)
+* 2.*
+
+# Local-only agent instructions
+CLAUDE.md

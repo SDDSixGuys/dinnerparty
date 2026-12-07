@@ -1,5 +1,11 @@
 export class AppError extends Error {
-  constructor(public statusCode: number, message: string) {
+  /** Optional machine-readable reason the client can branch on (e.g. "SITE_BLOCKED"). */
+  public code?: string;
+
+  constructor(
+    public statusCode: number,
+    message: string
+  ) {
     super(message);
     this.name = this.constructor.name;
     Object.setPrototypeOf(this, new.target.prototype);
@@ -33,5 +39,17 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message: string) {
     super(409, message);
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  constructor(message: string) {
+    super(429, message);
+  }
+}
+
+export class ServiceUnavailableError extends AppError {
+  constructor(message: string) {
+    super(503, message);
   }
 }

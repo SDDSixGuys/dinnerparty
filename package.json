@@ -7,17 +7,20 @@
     "client",
     "server"
   ],
-  "dependencies": {
-    "@google/generative-ai": "^0.24.1",
-    "mermaid": "^11.14.0",
-    "pdfmake": "^0.3.7"
-  },
   "scripts": {
     "prepare": "husky || true",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "npm run lint -w client && npm run lint -w dinnerparty-server",
-    "lint:fix": "npm run lint:fix -w client && npm run lint:fix -w dinnerparty-server"
+    "lint:fix": "npm run lint:fix -w client && npm run lint:fix -w dinnerparty-server",
+    "dev": "concurrently -k -n server,client -c blue,magenta \"npm run dev -w dinnerparty-server\" \"npm run dev -w client\"",
+    "local:up": "docker compose up -d dynamodb s3 bootstrap",
+    "local:down": "docker compose down",
+    "local:app": "docker compose --profile app up --build",
+    "build": "npm run build -w client && npm run build -w dinnerparty-server",
+    "typecheck": "npm run typecheck -w dinnerparty-server && tsc -b client",
+    "test": "npm test -w dinnerparty-server && npm test -w client",
+    "docker:build": "docker build --platform linux/arm64 -t dinnerparty:local ."
   },
   "lint-staged": {
     "**/*.{ts,tsx,js,mjs,json,css,md}": "prettier --write",
@@ -25,7 +28,7 @@
     "server/**/*.ts": "eslint --fix --config server/eslint.config.mjs"
   },
   "devDependencies": {
-    "@types/pdfmake": "^0.3.2",
+    "concurrently": "^10.1.0",
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
     "prettier": "^3.8.1"

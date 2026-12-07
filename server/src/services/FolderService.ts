@@ -1,131 +1,145 @@
-import { FolderRepository, FolderFilters } from "../repositories/FolderRepository";
-import { ValidationError, NotFoundError } from "../errors/AppError";
-import { Recipe } from "../models";
+import { randomUUID } from "node:crypto";
+import { NotFoundError, ValidationError } from "../errors/AppError";
+import type { Folder } from "../models";
+import type { FolderRepository } from "../repositories/FolderRepository";
+import type { RecipeRepository } from "../repositories/RecipeRepository";
+
+const MAX_FOLDERS_PER_USER = 500;
+const MAX_DEPTH = 10;
+
+export interface CreateFolderInput {
+  name: string;
+  parentId?: string | null;
+  color?: string;
+  icon?: string;
+}
+
+export type UpdateFolderInput = Partial<Pick<Folder, "name" | "color" | "icon" | "sortOrder">>;
 
 export class FolderService {
-  constructor(private folderRepository: FolderRepository) {}
+  constructor(
+    private readonly folders: FolderRepository,
+    private readonly recipes: RecipeRepository
+  ) {}
 
-  async list(filters: FolderFilters) {
-    return this.folderRepository.findByFilters(filters);
+  async list(userId: string, parentId?: string | null): Promise<Folder[]> {
+    const all = await this.folders.findAllByUser(userId);
+    return parentId === undefined ? all : all.filter((f) => f.parentId === parentId);
   }
 
-  async get(id: string, userId: string) {
-    const folder = await this.folderRepository.findOne(id, userId);
-    if (!folder) {
-      throw new NotFoundError("Folder not found");
-    }
+  async get(id: string, userId: string): Promise<Folder> {
+    const folder = await this.folders.findOne(id, userId);
+    if (!folder) throw new NotFoundError("Folder not found");
     return folder;
   }
 
-  async getChildren(id: string, userId: string) {
-    // Verify the parent folder exists and belongs to user
-    const folder = await this.folderRepository.findOne(id, userId);
-    if (!folder) {
-      throw new NotFoundError("Folder not found");
-    }
-    return this.folderRepository.findChildren(id, userId);
+  async getChildren(id: string, userId: string): Promise<Folder[]> {
+    await this.get(id, userId);
+    return this.list(userId, id);
   }
 
-  async create(data: Record<string, unknown>, userId: string) {
-    if (!(data.name as string)?.trim()) {
-      throw new ValidationError("Folder name is required");
+  async create(input: CreateFolderInput, userId: string): Promise<Folder> {
+    const all = await this.folders.findAllByUser(userId);
+    if (all.length >= MAX_FOLDERS_PER_USER) {
+      throw new ValidationError(`You can have at most ${MAX_FOLDERS_PER_USER} folders`);
     }
 
-    let parentPath = "/";
-    let depth = 0;
-
-    if (data.parentId) {
-      const parent = await this.folderRepository.findOne(data.parentId as string, userId);
-      if (!parent) {
-        throw new NotFoundError("Parent folder not found");
-      }
-      parentPath = parent.path === "/" ? `/${parent._id}` : `${parent.path}/${parent._id}`;
-      depth = parent.depth + 1;
+    let parent: Folder | undefined;
+    if (input.parentId) {
+      parent = all.find((f) => f.id === input.parentId);
+      if (!parent) throw new NotFoundError("Parent folder not found");
+      if (parent.depth + 1 > MAX_DEPTH) throw new ValidationError("Folders are nested too deeply");
     }
 
-    const folder = await this.folderRepository.create({ ...data, path: parentPath, depth }, userId);
-
-    // Update path to include own ID
-    const fullPath = parentPath === "/" ? `/${folder._id}` : `${parentPath}/${folder._id}`;
-
-    return this.folderRepository.update(String(folder._id), userId, { path: fullPath });
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    return this.folders.create({
+      id,
+      userId,
+      name: input.name.trim(),
+      parentId: parent?.id ?? null,
+      path: `${parent?.path ?? ""}/${id}`,
+      depth: parent ? parent.depth + 1 : 0,
+      sortOrder: 0,
+      color: input.color ?? "",
+      icon: input.icon ?? "",
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
-  async update(id: string, userId: string, updates: Record<string, unknown>) {
-    // Don't allow changing parentId through regular update — use move instead
-    delete updates.parentId;
-    delete updates.path;
-    delete updates.depth;
-
-    const folder = await this.folderRepository.update(id, userId, updates);
-    if (!folder) {
-      throw new NotFoundError("Folder not found");
-    }
-    return folder;
+  async update(id: string, userId: string, updates: UpdateFolderInput): Promise<Folder> {
+    const folder = await this.get(id, userId);
+    return this.folders.save({
+      ...folder,
+      ...updates,
+      ...(updates.name !== undefined && { name: updates.name.trim() }),
+      updatedAt: new Date().toISOString(),
+    });
   }
 
-  async move(id: string, userId: string, newParentId: string | null) {
-    const folder = await this.folderRepository.findOne(id, userId);
-    if (!folder) {
-      throw new NotFoundError("Folder not found");
-    }
+  async move(id: string, userId: string, newParentId: string | null): Promise<Folder> {
+    const all = await this.folders.findAllByUser(userId);
+    const folder = all.find((f) => f.id === id);
+    if (!folder) throw new NotFoundError("Folder not found");
 
-    let newParentPath = "/";
-    let newDepth = 0;
-
+    let newParent: Folder | undefined;
     if (newParentId) {
-      const newParent = await this.folderRepository.findOne(newParentId, userId);
-      if (!newParent) {
-        throw new NotFoundError("Target folder not found");
+      newParent = all.find((f) => f.id === newParentId);
+      if (!newParent) throw new NotFoundError("Target folder not found");
+      if (isSameOrDescendant(newParent, folder)) {
+        throw new ValidationError("Cannot move a folder into itself or one of its subfolders");
       }
-
-      // Prevent moving a folder into its own subtree
-      if (newParent.path.startsWith(folder.path)) {
-        throw new ValidationError("Cannot move a folder into its own subtree");
-      }
-
-      newParentPath = newParent.path;
-      newDepth = newParent.depth + 1;
     }
 
     const oldPath = folder.path;
-    const newPath = newParentPath === "/" ? `/${folder._id}` : `${newParentPath}/${folder._id}`;
-    const depthDiff = newDepth - folder.depth;
+    const newPath = `${newParent?.path ?? ""}/${folder.id}`;
+    const depthDiff = (newParent ? newParent.depth + 1 : 0) - folder.depth;
+    const descendants = all.filter((f) => f.path.startsWith(`${oldPath}/`));
 
-    // Update all descendants' paths
-    const descendants = await this.folderRepository.findDescendants(`${oldPath}/`, userId);
-
-    for (const descendant of descendants) {
-      const updatedPath = descendant.path.replace(oldPath, newPath);
-      await this.folderRepository.update(String(descendant._id), userId, {
-        path: updatedPath,
-        depth: descendant.depth + depthDiff,
-      });
+    if (descendants.some((d) => d.depth + depthDiff > MAX_DEPTH)) {
+      throw new ValidationError("Folders would be nested too deeply");
     }
 
-    // Update the folder itself
-    return this.folderRepository.update(id, userId, {
-      parentId: newParentId,
+    const now = new Date().toISOString();
+    const moved: Folder = {
+      ...folder,
+      parentId: newParent?.id ?? null,
       path: newPath,
-      depth: newDepth,
-    });
+      depth: folder.depth + depthDiff,
+      updatedAt: now,
+    };
+    const updatedDescendants = descendants.map((d) => ({
+      ...d,
+      path: newPath + d.path.slice(oldPath.length),
+      depth: d.depth + depthDiff,
+      updatedAt: now,
+    }));
+
+    await this.folders.saveMany([moved, ...updatedDescendants]);
+    return moved;
   }
 
-  async delete(id: string, userId: string) {
-    const folder = await this.folderRepository.findOne(id, userId);
-    if (!folder) {
-      throw new NotFoundError("Folder not found");
-    }
+  async delete(id: string, userId: string, rootFolderId: string): Promise<void> {
+    if (id === rootFolderId) throw new ValidationError("The root folder can't be deleted");
 
-    // Delete all descendant folders
-    await this.folderRepository.deleteMany({
-      userId,
-      path: { $regex: `^${folder.path}/` },
-    });
+    const all = await this.folders.findAllByUser(userId);
+    const folder = all.find((f) => f.id === id);
+    if (!folder) throw new NotFoundError("Folder not found");
 
-    // Remove this folder from any recipes' folderIds arrays
-    await Recipe.updateMany({ userId, folderIds: id }, { $pull: { folderIds: id } });
+    const removedIds = new Set(all.filter((f) => isSameOrDescendant(f, folder)).map((f) => f.id));
 
-    return this.folderRepository.delete(id, userId);
+    // Detach recipes from the removed folders first so no recipe ever points at a missing folder.
+    const recipes = await this.recipes.findAllByUser(userId);
+    const affected = recipes
+      .filter((r) => r.folderIds.some((fid) => removedIds.has(fid)))
+      .map((r) => ({ ...r, folderIds: r.folderIds.filter((fid) => !removedIds.has(fid)) }));
+    if (affected.length) await this.recipes.replaceMany(affected);
+
+    await this.folders.deleteMany(userId, [...removedIds]);
   }
+}
+
+function isSameOrDescendant(candidate: Folder, ancestor: Folder): boolean {
+  return candidate.id === ancestor.id || candidate.path.startsWith(`${ancestor.path}/`);
 }

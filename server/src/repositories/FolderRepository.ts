@@ -1,66 +1,42 @@
-import { Folder, IFolder } from "../models";
-
-export interface FolderFilters {
-  userId: string;
-  parentId?: string | null;
-}
+import { DynamoTable, defaultTable, keys } from "./DynamoTable";
+import type { Folder } from "../models";
 
 export class FolderRepository {
-  async findByFilters(filters: FolderFilters): Promise<IFolder[]> {
-    const query: Record<string, unknown> = { userId: filters.userId };
+  constructor(private readonly table: DynamoTable = defaultTable) {}
 
-    if (filters.parentId !== undefined) {
-      query.parentId = filters.parentId;
-    }
-
-    return Folder.find(query).sort({ sortOrder: 1, name: 1 });
+  async findAllByUser(userId: string): Promise<Folder[]> {
+    const folders = await this.table.queryAll<Folder>(`USER#${userId}`, "FOLDER#");
+    return folders.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }
 
-  async findOne(id: string, userId: string): Promise<IFolder | null> {
-    return Folder.findOne({ _id: id, userId });
+  findOne(id: string, userId: string): Promise<Folder | null> {
+    return this.table.get<Folder>(keys.folder(userId, id));
   }
 
-  async findChildren(parentId: string, userId: string): Promise<IFolder[]> {
-    return Folder.find({ parentId, userId }).sort({ sortOrder: 1, name: 1 });
-  }
-
-  async findDescendants(path: string, userId: string): Promise<IFolder[]> {
-    return Folder.find({
-      userId,
-      path: { $regex: `^${path}` },
-    }).sort({ depth: 1, sortOrder: 1 });
-  }
-
-  async create(data: Record<string, unknown>, userId: string): Promise<IFolder> {
-    const folder = new Folder({ ...data, userId });
-    return folder.save();
-  }
-
-  async update(
-    id: string,
-    userId: string,
-    updates: Record<string, unknown>
-  ): Promise<IFolder | null> {
-    return Folder.findOneAndUpdate({ _id: id, userId }, updates, {
-      new: true,
-      runValidators: true,
+  async create(folder: Folder): Promise<Folder> {
+    await this.table.put(keys.folder(folder.userId, folder.id), folder, {
+      condition: "attribute_not_exists(PK)",
     });
+    return folder;
   }
 
-  async delete(id: string, userId: string): Promise<IFolder | null> {
-    return Folder.findOneAndDelete({ _id: id, userId });
+  async save(folder: Folder): Promise<Folder> {
+    await this.table.put(keys.folder(folder.userId, folder.id), folder, {
+      condition: "attribute_exists(PK)",
+    });
+    return folder;
   }
 
-  async deleteMany(filter: Record<string, unknown>): Promise<number> {
-    const result = await Folder.deleteMany(filter);
-    return result.deletedCount;
+  async saveMany(folders: Folder[]): Promise<void> {
+    await this.table.batchWrite(
+      folders.map((f) => ({ key: keys.folder(f.userId, f.id), data: f }))
+    );
   }
 
-  async updateMany(
-    filter: Record<string, unknown>,
-    updates: Record<string, unknown>
-  ): Promise<number> {
-    const result = await Folder.updateMany(filter, updates);
-    return result.modifiedCount;
+  async deleteMany(userId: string, ids: string[]): Promise<void> {
+    await this.table.batchWrite(
+      [],
+      ids.map((id) => keys.folder(userId, id))
+    );
   }
 }

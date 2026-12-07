@@ -1,0 +1,149 @@
+import { Link2, PencilLine } from "lucide-react";
+import { useState } from "react";
+import toast from "react-hot-toast";
+import { Link, useNavigate } from "react-router-dom";
+import { ApiError } from "../api/http";
+import { recipeApiClient, type RecipeDetail } from "../api/recipes";
+import { useImportRecipe } from "../hooks/useRecipes";
+import { errorMessage } from "../lib/errors";
+import { INPUT_CLASS } from "../lib/inputStyles";
+import Button from "./Button";
+import PasteRecipeForm from "./PasteRecipeForm";
+import Sheet from "./Sheet";
+
+interface AddRecipeSheetProps {
+  open: boolean;
+  onClose: () => void;
+  folderId?: string;
+}
+
+function ImportForm({ folderId, onDone }: { folderId?: string; onDone: () => void }) {
+  const navigate = useNavigate();
+  const importRecipe = useImportRecipe();
+  const [url, setUrl] = useState("");
+  const [pasteMode, setPasteMode] = useState(false);
+
+  const normalizedUrl = () => {
+    const trimmed = url.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  };
+
+  const finish = async (recipe: RecipeDetail) => {
+    if (folderId) {
+      await recipeApiClient
+        .update(recipe.id, { folderIds: [...new Set([...recipe.folderIds, folderId])] })
+        .catch(() => undefined);
+    }
+    toast.success("Recipe imported");
+    onDone();
+    navigate(`/recipes/${recipe.id}`);
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!url.trim()) return;
+    importRecipe.mutate(normalizedUrl(), { onSuccess: finish });
+  };
+
+  // The site refused our automated fetch: switch to pasting, keeping the link as the source.
+  const siteBlocked =
+    importRecipe.error instanceof ApiError && importRecipe.error.code === "SITE_BLOCKED";
+  if (siteBlocked || pasteMode) {
+    let sourceUrl: string | undefined;
+    try {
+      sourceUrl = url.trim() ? new URL(normalizedUrl()).toString() : undefined;
+    } catch {
+      sourceUrl = undefined;
+    }
+    return (
+      <PasteRecipeForm
+        sourceUrl={sourceUrl}
+        reason={siteBlocked ? importRecipe.error?.message : undefined}
+        onImported={finish}
+      />
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-3">
+      <label className="block">
+        <span className="sr-only">Recipe link</span>
+        <input
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          required
+          placeholder="https://"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          disabled={importRecipe.isPending}
+          className={INPUT_CLASS}
+        />
+      </label>
+      <Button
+        type="submit"
+        variant="primary"
+        size="lg"
+        className="mt-3 w-full"
+        loading={importRecipe.isPending}
+        disabled={!url.trim()}
+      >
+        {importRecipe.isPending ? "Reading the recipe…" : "Import recipe"}
+      </Button>
+      {importRecipe.isError && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {errorMessage(importRecipe.error, "Couldn't import that recipe")}
+        </p>
+      )}
+      {importRecipe.isPending && (
+        <p className="mt-2 text-center text-sm text-muted" aria-live="polite">
+          This can take up to a minute for long pages.
+        </p>
+      )}
+      {!importRecipe.isPending && (
+        <button
+          type="button"
+          onClick={() => setPasteMode(true)}
+          className="mt-3 min-h-11 w-full text-center text-sm font-medium text-accent underline-offset-2 hover:underline"
+        >
+          Or paste the recipe text instead
+        </button>
+      )}
+    </form>
+  );
+}
+
+export default function AddRecipeSheet({ open, onClose, folderId }: AddRecipeSheetProps) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Add a recipe">
+      <Link
+        to={folderId ? `/recipes/new?folder=${folderId}` : "/recipes/new"}
+        onClick={onClose}
+        className="flex min-h-16 items-center gap-4 rounded-2xl border border-line bg-bg p-4 transition-colors hover:border-accent"
+      >
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
+          <PencilLine className="size-5" aria-hidden />
+        </span>
+        <span>
+          <span className="block font-semibold">Write it yourself</span>
+          <span className="block text-sm text-muted">Ingredients, steps, photos and timers</span>
+        </span>
+      </Link>
+
+      <div className="mt-3 rounded-2xl border border-line bg-bg p-4">
+        <div className="flex items-center gap-4">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
+            <Link2 className="size-5" aria-hidden />
+          </span>
+          <span>
+            <span className="block font-semibold">Import from a link</span>
+            <span className="block text-sm text-muted">Paste a recipe page from any site</span>
+          </span>
+        </div>
+        <ImportForm folderId={folderId} onDone={onClose} />
+      </div>
+    </Sheet>
+  );
+}

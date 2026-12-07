@@ -1,21 +1,14 @@
-import { Request, Response, NextFunction } from "express";
-import { FolderService } from "../services/FolderService";
+import type { NextFunction, Request, Response } from "express";
+import type { FolderService } from "../services/FolderService";
 
 export class FolderController {
-  constructor(private folderService: FolderService) {}
+  constructor(private readonly folderService: FolderService) {}
 
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const rawParentId = req.query.parentId as string | undefined;
-      const parentId = rawParentId === "root" ? null : rawParentId;
-
-      const folders = await this.folderService.list({
-        userId,
-        parentId,
-      });
-
-      res.json({ folders });
+      const raw = req.query.parentId;
+      const parentId = raw === undefined ? undefined : raw === "root" ? null : String(raw);
+      res.json({ folders: await this.folderService.list(req.user!.userId, parentId) });
     } catch (err) {
       next(err);
     }
@@ -23,8 +16,7 @@ export class FolderController {
 
   get = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const folder = await this.folderService.get(req.params.id as string, req.user!.userId);
-      res.json({ folder });
+      res.json({ folder: await this.folderService.get(String(req.params.id), req.user!.userId) });
     } catch (err) {
       next(err);
     }
@@ -32,11 +24,8 @@ export class FolderController {
 
   getChildren = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const children = await this.folderService.getChildren(
-        req.params.id as string,
-        req.user!.userId
-      );
-      res.json({ folders: children });
+      const folders = await this.folderService.getChildren(String(req.params.id), req.user!.userId);
+      res.json({ folders });
     } catch (err) {
       next(err);
     }
@@ -44,11 +33,7 @@ export class FolderController {
 
   create = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const body = { ...(req.body ?? {}) };
-      delete body.userId;
-
-      const folder = await this.folderService.create(body, userId);
+      const folder = await this.folderService.create(req.body, req.user!.userId);
       res.status(201).json({ folder });
     } catch (err) {
       next(err);
@@ -57,11 +42,11 @@ export class FolderController {
 
   update = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const updates = { ...(req.body ?? {}) };
-      delete updates.userId;
-
-      const folder = await this.folderService.update(req.params.id as string, userId, updates);
+      const folder = await this.folderService.update(
+        String(req.params.id),
+        req.user!.userId,
+        req.body
+      );
       res.json({ folder });
     } catch (err) {
       next(err);
@@ -70,10 +55,11 @@ export class FolderController {
 
   move = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = req.user!.userId;
-      const { newParentId } = req.body as { newParentId: string | null };
-
-      const folder = await this.folderService.move(req.params.id as string, userId, newParentId);
+      const folder = await this.folderService.move(
+        String(req.params.id),
+        req.user!.userId,
+        req.body.newParentId
+      );
       res.json({ folder });
     } catch (err) {
       next(err);
@@ -82,8 +68,12 @@ export class FolderController {
 
   delete = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      await this.folderService.delete(req.params.id as string, req.user!.userId);
-      res.json({ message: "Deleted" });
+      await this.folderService.delete(
+        String(req.params.id),
+        req.user!.userId,
+        req.user!.rootFolderId
+      );
+      res.status(204).end();
     } catch (err) {
       next(err);
     }

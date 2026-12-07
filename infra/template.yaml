@@ -1,0 +1,579 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  dinnerparty - single-container app on Lambda (arm64) behind CloudFront, DynamoDB single table,
+  S3 for images, Bedrock for recipe import fallback. Designed to sit inside the AWS free tier
+  at hobby scale, with hard cost guards (budget alerts + automatic kill switch).
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: ECR image URI (with tag or digest) built for linux/arm64. Set by infra/deploy.sh.
+  GoogleClientId:
+    Type: String
+    Description: Google OAuth 2.0 Web client id.
+  SiteOrigin:
+    Type: String
+    Default: ""
+    Description: >
+      Public origin of the site, e.g. https://d123.cloudfront.net or https://recipes.example.com.
+      Leave empty on the very first deploy; deploy.sh fills it in with the CloudFront domain.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Optional custom domain (requires AcmCertificateArn, certificate in us-east-1).
+  AcmCertificateArn:
+    Type: String
+    Default: ""
+  WebAclArn:
+    Type: String
+    Default: ""
+    Description: >
+      Web ACL attached when the distribution is subscribed to a CloudFront flat-rate plan.
+      deploy.sh reads it from the live distribution so stack updates keep it attached.
+  AlertEmail:
+    Type: String
+    Description: Email for budget and kill-switch alerts (confirm the SNS subscription email).
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 15
+  HourlyInvocationLimit:
+    Type: Number
+    Default: 20000
+    Description: >
+      If the app function is invoked more than this many times in an hour (e.g. a flood /
+      abuse), the kill switch sets its concurrency to 0 until you re-enable it.
+  ReservedConcurrency:
+    Type: Number
+    Default: 0
+    Description: >
+      Hard cap on simultaneous app instances (0 = no cap). AWS requires at least 100
+      unreserved concurrency to remain in the account, so this only works once the account's
+      Lambda concurrency quota is >= this value + 100 (default quota is 1000; some new accounts
+      start lower - request an increase in Service Quotas, it's free).
+  TableReadCapacity:
+    Type: Number
+    Default: 20
+    Description: Provisioned RCU. 25 RCU/WCU per account are free forever; leave headroom.
+  TableWriteCapacity:
+    Type: Number
+    Default: 20
+  BedrockModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+  BedrockFoundationModel:
+    Type: String
+    Default: anthropic.claude-haiku-4-5-20251001-v1:0
+  AiDailyLimitGlobal:
+    Type: Number
+    Default: 40
+    Description: Max LLM-assisted imports per day across all users (caps Bedrock spend).
+  ImportDailyLimitPerUser:
+    Type: Number
+    Default: 15
+  UploadDailyLimitGlobal:
+    Type: Number
+    Default: 300
+    Description: Max photo uploads per day across all users (caps S3 storage growth).
+  SignupDailyLimitGlobal:
+    Type: Number
+    Default: 20
+    Description: Max new accounts per day across the site (blocks mass fake-account creation).
+  SigninDailyLimitPerUser:
+    Type: Number
+    Default: 30
+    Description: Max successful sign-ins per account per day.
+  FiveMinuteInvocationLimit:
+    Type: Number
+    Default: 5000
+    Description: >
+      Burst trip-wire: more invocations than this in 5 minutes engages the kill switch within
+      minutes, instead of waiting for the hourly alarm.
+  HourlyComputeLimitMs:
+    Type: Number
+    Default: 1800000
+    Description: >
+      Kill switch on total app compute (sum of Duration, ms) per hour. Slow requests (imports,
+      timeouts) cost far more than invocation counts suggest. 1,800,000 ms/hour at 1 GB is
+      ~1.3M GB-s/month if sustained (~$12 beyond the free tier).
+  SessionSecretParam:
+    Type: String
+    Default: /dinnerparty/session-secret
+    Description: SSM SecureString parameter holding the session signing key (created by deploy.sh).
+
+Conditions:
+  HasSiteOrigin: !Not [!Equals [!Ref SiteOrigin, ""]]
+  HasCustomDomain: !And
+    - !Not [!Equals [!Ref DomainName, ""]]
+    - !Not [!Equals [!Ref AcmCertificateArn, ""]]
+  HasWebAcl: !Not [!Equals [!Ref WebAclArn, ""]]
+  HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+
+Resources:
+  # ---------------------------------------------------------------- data
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        ReadCapacityUnits: !Ref TableReadCapacity
+        WriteCapacityUnits: !Ref TableWriteCapacity
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+      SSESpecification:
+        SSEEnabled: false # AWS-owned key encryption (free) is always on; true would add KMS cost.
+
+  ImageBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireStagedUploads
+            Status: Enabled
+            Prefix: uploads/
+            ExpirationInDays: 1
+          - Id: AbortIncompleteMultipart
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+      CorsConfiguration:
+        CorsRules:
+          # Browsers upload directly to S3 with presigned POST policies issued by the API.
+          # The signed policy (owner, key, size, type, 5 min expiry) is what authorizes an
+          # upload; CORS only narrows which web origins may send it.
+          - AllowedMethods: [POST]
+            AllowedOrigins: [!If [HasSiteOrigin, !Ref SiteOrigin, "*"]]
+            AllowedHeaders: ["*"]
+            MaxAge: 3600
+
+  ImageBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ImageBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CloudFrontReadsImages
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${ImageBucket.Arn}/images/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt ImageBucket.Arn, !Sub "${ImageBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  # ---------------------------------------------------------------- compute
+  AppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-app"
+      RetentionInDays: 14
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: app
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${AppLogGroup.Arn}:*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:ConditionCheckItem
+                Resource: !GetAtt Table.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource:
+                  - !Sub "${ImageBucket.Arn}/uploads/*"
+                  - !Sub "${ImageBucket.Arn}/images/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt ImageBucket.Arn
+                Condition:
+                  StringLike: { s3:prefix: ["uploads/*", "images/*"] }
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SessionSecretParam}"
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals: { kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com" }
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub "arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}"
+                  - !Sub "arn:aws:bedrock:*::foundation-model/${BedrockFoundationModel}"
+
+  AppFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-app"
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Architectures: [arm64]
+      MemorySize: 1024
+      Timeout: 30
+      Role: !GetAtt AppRole.Arn
+      ReservedConcurrentExecutions:
+        !If [HasReservedConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+      LoggingConfig:
+        LogGroup: !Ref AppLogGroup
+      Environment:
+        Variables:
+          NODE_ENV: production
+          CLIENT_URL: !If
+            - HasSiteOrigin
+            - !Ref SiteOrigin
+            - "https://pending-first-deploy.invalid"
+          TABLE_NAME: !Ref Table
+          IMAGE_BUCKET: !Ref ImageBucket
+          IMAGE_PUBLIC_BASE_URL: ""
+          SESSION_SECRET_SSM_PARAM: !Ref SessionSecretParam
+          GOOGLE_CLIENT_ID: !Ref GoogleClientId
+          AI_PROVIDER: bedrock
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          AI_DAILY_LIMIT_GLOBAL: !Ref AiDailyLimitGlobal
+          IMPORT_DAILY_LIMIT_PER_USER: !Ref ImportDailyLimitPerUser
+          UPLOAD_DAILY_LIMIT_GLOBAL: !Ref UploadDailyLimitGlobal
+          SIGNUP_DAILY_LIMIT_GLOBAL: !Ref SignupDailyLimitGlobal
+          SIGNIN_DAILY_LIMIT_PER_USER: !Ref SigninDailyLimitPerUser
+
+  # IAM-authenticated Function URL: only CloudFront (signing via OAC) can invoke it, so
+  # requests that try to bypass CloudFront are rejected by AWS before they're billed.
+  AppFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt AppFunction.Arn
+      AuthType: AWS_IAM
+      InvokeMode: BUFFERED
+
+  AppFunctionUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AppFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+      FunctionUrlAuthType: AWS_IAM
+
+  AppFunctionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AppFunction
+      Action: lambda:InvokeFunction
+      Principal: cloudfront.amazonaws.com
+      SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+  # ---------------------------------------------------------------- edge
+  LambdaOac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-lambda"
+        OriginAccessControlOriginType: lambda
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  S3Oac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-s3"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "${AWS::StackName}"
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        WebACLId: !If [HasWebAcl, !Ref WebAclArn, !Ref AWS::NoValue]
+        Aliases: !If [HasCustomDomain, [!Ref DomainName], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - HasCustomDomain
+          - AcmCertificateArn: !Ref AcmCertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: app
+            DomainName: !Select [2, !Split ["/", !GetAtt AppFunctionUrl.FunctionUrl]]
+            OriginAccessControlId: !GetAtt LambdaOac.Id
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+          - Id: images
+            DomainName: !GetAtt ImageBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt S3Oac.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+        DefaultCacheBehavior:
+          # SPA shell + hashed assets. CachingOptimized honours the origin's Cache-Control
+          # (immutable for /assets, no-cache for index.html), so Lambda rarely serves statics.
+          TargetOriginId: app
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: app
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            # Managed-AllViewerExceptHostHeader: forwards cookies, query strings, all viewer
+            # headers (incl. x-amz-content-sha256) and CloudFront-Viewer-Address, but not
+            # Host (Function URLs need their own). A managed policy is required because the
+            # CloudFront Free/Pro flat-rate plans don't allow custom origin request policies.
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+          - PathPattern: /images/*
+            TargetOriginId: images
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+
+  # ---------------------------------------------------------------- cost guards
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [budgets.amazonaws.com, cloudwatch.amazonaws.com] }
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition:
+              StringEquals: { aws:SourceAccount: !Ref AWS::AccountId }
+
+  KillSwitchTopic:
+    Type: AWS::SNS::Topic
+
+  KillSwitchTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref KillSwitchTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [budgets.amazonaws.com, cloudwatch.amazonaws.com] }
+            Action: sns:Publish
+            Resource: !Ref KillSwitchTopic
+            Condition:
+              StringEquals: { aws:SourceAccount: !Ref AWS::AccountId }
+
+  KillSwitchRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: kill-switch
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:PutFunctionConcurrency
+                Resource: !GetAtt AppFunction.Arn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopic
+
+  # Sets the app's concurrency to 0 (site returns 503s, nothing else is billed). Re-enable
+  # with: aws lambda delete-function-concurrency --function-name <stack>-app
+  KillSwitchFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !GetAtt KillSwitchRole.Arn
+      Environment:
+        Variables:
+          APP_FUNCTION: !Ref AppFunction
+          ALERT_TOPIC: !Ref AlertTopic
+      Code:
+        ZipFile: |
+          import json, os, boto3
+          def handler(event, _ctx):
+              fn = os.environ["APP_FUNCTION"]
+              boto3.client("lambda").put_function_concurrency(
+                  FunctionName=fn, ReservedConcurrentExecutions=0)
+              boto3.client("sns").publish(
+                  TopicArn=os.environ["ALERT_TOPIC"],
+                  Subject="dinnerparty kill switch engaged",
+                  Message=f"{fn} concurrency set to 0. Trigger:\n" + json.dumps(event)[:4000])
+
+  KillSwitchSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref KillSwitchTopic
+      Protocol: lambda
+      Endpoint: !GetAtt KillSwitchFunction.Arn
+
+  KillSwitchInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref KillSwitchFunction
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref KillSwitchTopic
+
+  InvocationFloodAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: App invocations exceeded the hourly limit; kill switch engaged.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{ Name: FunctionName, Value: !Ref AppFunction }]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: !Ref HourlyInvocationLimit
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref KillSwitchTopic, !Ref AlertTopic]
+
+  InvocationBurstAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: App invocations spiked within 5 minutes; kill switch engaged.
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{ Name: FunctionName, Value: !Ref AppFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref FiveMinuteInvocationLimit
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref KillSwitchTopic, !Ref AlertTopic]
+
+  ComputeFloodAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: App compute time exceeded the hourly limit; kill switch engaged.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions: [{ Name: FunctionName, Value: !Ref AppFunction }]
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: !Ref HourlyComputeLimitMs
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref KillSwitchTopic, !Ref AlertTopic]
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref AlertTopic }]
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 50
+            ThresholdType: PERCENTAGE
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref AlertTopic }]
+        # Hard stop: actual spend over budget engages the kill switch.
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers: [{ SubscriptionType: SNS, Address: !Ref KillSwitchTopic }]
+
+Outputs:
+  SiteUrl:
+    Value: !If
+      - HasCustomDomain
+      - !Sub "https://${DomainName}"
+      - !Sub "https://${Distribution.DomainName}"
+  DistributionDomain:
+    Value: !GetAtt Distribution.DomainName
+  DistributionId:
+    Value: !Ref Distribution
+  FunctionName:
+    Value: !Ref AppFunction
+  TableName:
+    Value: !Ref Table
+  ImageBucketName:
+    Value: !Ref ImageBucket

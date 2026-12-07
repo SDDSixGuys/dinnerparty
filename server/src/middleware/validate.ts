@@ -1,15 +1,24 @@
-import { type ZodSchema } from "zod";
-import { type Request, type Response, type NextFunction } from "express";
+import type { NextFunction, Request, Response } from "express";
+import type { ZodType } from "zod";
 
-export function validate(schema: ZodSchema) {
+type Source = "body" | "query";
+
+/** Validates and replaces req.body / req.query with the parsed (stripped, coerced) result. */
+export function validate(schema: ZodType, source: Source = "body") {
   return (req: Request, res: Response, next: NextFunction) => {
-    const result = schema.safeParse(req.body);
+    const result = schema.safeParse(source === "body" ? (req.body ?? {}) : req.query);
     if (!result.success) {
-      const message = result.error.issues[0]?.message ?? "Invalid request body";
-      res.status(400).json({ error: message });
+      const issue = result.error.issues[0];
+      const path = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+      res.status(400).json({ error: `${path}${issue?.message ?? "Invalid request"}` });
       return;
     }
-    req.body = result.data;
+    if (source === "body") {
+      req.body = result.data;
+    } else {
+      // Express 5 exposes req.query as a getter; shadow it with the parsed value.
+      Object.defineProperty(req, "query", { value: result.data, writable: true });
+    }
     next();
   };
 }

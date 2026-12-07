@@ -1,22 +1,13 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useAuth } from "./auth/AuthContext";
+import type { FontSize } from "./api/types";
+import { isDark } from "./lib/color";
+import { themeToCssVars, type ThemeTokens } from "./lib/themeVars";
 
-export type FontSize = "smallest" | "small" | "default" | "large" | "largest";
+export type { FontSize };
 
-export interface ColorScheme {
+export interface ColorScheme extends ThemeTokens {
   name: string;
-  sidebar: string;
-  sidebarText: string;
-  sidebarHover: string;
-  sidebarActive: string;
-  sidebarBorder: string;
-  bg: string;
-  text: string;
-  textMuted: string;
-  accent: string;
-  border: string;
-  card: string;
-  buttonBg: string;
-  buttonText: string;
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -174,12 +165,12 @@ export const presets: Record<string, ColorScheme> = {
     sidebarBorder: "#00ff00",
     bg: "#050505",
     text: "#00ff00",
-    textMuted: "#008000",
-    accent: "#000",
+    textMuted: "#00b300",
+    accent: "#00ff00",
     border: "#00ff00",
     card: "#000000",
     buttonBg: "#00ff00",
-    buttonText: "#00ff00",
+    buttonText: "#000000",
   },
   slate: {
     name: "Slate",
@@ -407,19 +398,20 @@ export const presets: Record<string, ColorScheme> = {
   },
   honey: {
     name: "Honey",
+    // Dark-on-honey: the original cream-on-amber text was ~1.5:1 contrast (unreadable).
     sidebar: "#fdb022",
-    sidebarText: "#fef3c7",
-    sidebarHover: "#fac515",
-    sidebarActive: "#7a2e0e",
+    sidebarText: "#42210b",
+    sidebarHover: "#fcd34d",
+    sidebarActive: "#fac515",
     sidebarBorder: "#b54708",
     bg: "#fdb022",
-    text: "#fef3c7",
-    textMuted: "#d97706",
-    accent: "#fef3c7",
-    border: "#92400e",
-    card: "#92400e",
-    buttonBg: "#fdb022",
-    buttonText: "#42210b",
+    text: "#42210b",
+    textMuted: "#7a2e0e",
+    accent: "#7a2e0e",
+    border: "#b54708",
+    card: "#fde68a",
+    buttonBg: "#7a2e0e",
+    buttonText: "#fef3c7",
   },
   sweden: {
     name: "Sweden",
@@ -499,7 +491,7 @@ export const presets: Record<string, ColorScheme> = {
     border: "#cb4c4e",
     card: "#bd0018",
     buttonBg: "#ffbc0d",
-    buttonText: "#ffffff",
+    buttonText: "#27251f",
   },
   copper: {
     name: "Copper",
@@ -588,40 +580,88 @@ export function useTheme() {
   return useContext(ThemeContext);
 }
 
+const THEME_KEY = "dinnerparty-theme";
+const FONT_KEY = "dinnerparty-fontsize";
+/** Read by public/theme-boot.js so the saved theme paints before the app bundle loads. */
+const VARS_KEY = "dinnerparty-theme-vars";
+
+function readLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage can be unavailable (private mode, quota); the account copy is authoritative.
+  }
+}
+
+const FONT_SIZE_PX: Record<FontSize, string> = {
+  smallest: "12px",
+  small: "14px",
+  default: "16px",
+  large: "18px",
+  largest: "20px",
+};
+
+/**
+ * Theme + font size. When signed in, the account's saved preferences are the source of truth
+ * (so every device/tab on the same account matches) and changes are persisted to the API.
+ * localStorage is only a cache so the last-used theme paints instantly before /api/me loads,
+ * and the preference used while signed out.
+ */
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [themeName, setThemeName] = useState(() => {
-    return localStorage.getItem("dinnerparty-theme") || "default";
-  });
+  const { user, updatePreferences } = useAuth();
+  const [localTheme, setLocalTheme] = useState(() => readLocal(THEME_KEY) || "default");
+  const [localFont, setLocalFont] = useState<FontSize>(
+    () => (readLocal(FONT_KEY) as FontSize) || "default"
+  );
 
-  const [fontSize, setFontSize] = useState<FontSize>(() => {
-    return (localStorage.getItem("dinnerparty-fontsize") as FontSize) || "default";
-  });
-
+  const themeName = user?.preferences.theme ?? localTheme;
+  const fontSize = user?.preferences.fontSize ?? localFont;
   const theme = presets[themeName] || presets.default;
 
   useEffect(() => {
-    const fontSizeMap = {
-      smallest: "12px",
-      small: "14px",
-      default: "16px",
-      large: "18px",
-      largest: "20px",
-    };
-
-    // This updates the <html> tag, which makes all Tailwind 'rem' units scale
-    document.documentElement.style.transition = "font-size 0.3s ease-out";
-    document.documentElement.style.fontSize = fontSizeMap[fontSize];
-    localStorage.setItem("dinnerparty-fontsize", fontSize);
+    document.documentElement.style.fontSize = FONT_SIZE_PX[fontSize] ?? FONT_SIZE_PX.default;
+    writeLocal(FONT_KEY, fontSize);
   }, [fontSize]);
 
   useEffect(() => {
-    localStorage.setItem("dinnerparty-theme", themeName);
-  }, [themeName]);
+    const root = document.documentElement;
+    const vars = themeToCssVars(theme);
+    for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+    root.style.colorScheme = isDark(theme.bg) ? "dark" : "light";
+    root.style.backgroundColor = theme.bg;
+    writeLocal(THEME_KEY, themeName);
+    writeLocal(VARS_KEY, JSON.stringify(vars));
+    // Phones tint the status bar / browser chrome with this; it sits above the page header (bg).
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme.bg);
+  }, [themeName, theme]);
+
+  const setTheme = useCallback(
+    (name: string) => {
+      if (!presets[name]) return;
+      setLocalTheme(name);
+      if (user) void updatePreferences({ theme: name }).catch(() => undefined);
+    },
+    [user, updatePreferences]
+  );
+
+  const setFontSize = useCallback(
+    (size: FontSize) => {
+      setLocalFont(size);
+      if (user) void updatePreferences({ fontSize: size }).catch(() => undefined);
+    },
+    [user, updatePreferences]
+  );
 
   return (
-    <ThemeContext.Provider
-      value={{ theme, themeName, setTheme: setThemeName, fontSize, setFontSize }}
-    >
+    <ThemeContext.Provider value={{ theme, themeName, setTheme, fontSize, setFontSize }}>
       {children}
     </ThemeContext.Provider>
   );

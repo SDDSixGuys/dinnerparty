@@ -1,109 +1,133 @@
-import { useTheme, presets, type FontSize } from "../ThemeContext";
+import { Minus, Plus } from "lucide-react";
+import toast from "react-hot-toast";
+import type { FontSize } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+import { presets, useTheme } from "../ThemeContext";
+import PageHeader from "../components/PageHeader";
+import ThemeSwatch from "../components/ThemeSwatch";
+import { errorMessage } from "../lib/errors";
+
+const FONT_SIZES: { value: FontSize; label: string; px: number }[] = [
+  { value: "smallest", label: "Smallest", px: 13 },
+  { value: "small", label: "Small", px: 15 },
+  { value: "default", label: "Default", px: 17 },
+  { value: "large", label: "Large", px: 20 },
+  { value: "largest", label: "Largest", px: 23 },
+];
+
+// JS enumerates numeric keys ("8008") first; keep the original preset order instead.
+const THEME_ORDER = Object.entries(presets).sort(
+  ([a], [b]) => Number(/^\d+$/.test(a)) - Number(/^\d+$/.test(b))
+);
 
 export default function SettingsPage() {
-  const { theme, themeName, setTheme, fontSize, setFontSize } = useTheme();
+  const { themeName, setTheme, fontSize, setFontSize } = useTheme();
+  const { user, updatePreferences } = useAuth();
+  const servings = user?.preferences.defaultServings ?? 4;
 
-  const fontSizes: { label: string; value: FontSize }[] = [
-    { label: "Smallest", value: "smallest" },
-    { label: "Small", value: "small" },
-    { label: "Default", value: "default" },
-    { label: "Large", value: "large" },
-    { label: "Largest", value: "largest" },
-  ];
-
-  const activeIndex = fontSizes.findIndex((f) => f.value === fontSize);
+  const setServings = (value: number) => {
+    updatePreferences({ defaultServings: value }).catch((err: unknown) =>
+      toast.error(errorMessage(err, "Couldn't save that setting"))
+    );
+  };
 
   return (
-    <div className="p-4 md:p-8">
-      <h1 className="text-2xl font-semibold mb-1" style={{ color: theme.text }}>
-        Settings
-      </h1>
-      <p className="text-sm mb-8" style={{ color: theme.textMuted }}>
-        Customize your experience.
-      </p>
+    <>
+      <PageHeader title="Settings" />
+      <div className="mx-auto max-w-4xl px-safe md:px-8">
+        <p className="text-muted">
+          Saved to your account, so every device you sign in on looks the same.
+        </p>
 
-      <div className="mb-10">
-        <h2 className="text-sm font-medium mb-4" style={{ color: theme.text }}>
-          Font Size
-        </h2>
-
-        <div
-          className="relative flex p-1 rounded-lg select-none w-full"
-          style={{
-            maxWidth: "450px",
-            height: "40px",
-            background: theme.border,
-          }}
-        >
+        <section className="mt-8" aria-labelledby="text-size-heading">
+          <h2 id="text-size-heading" className="text-2xl font-semibold">
+            Text size
+          </h2>
+          <p className="mt-1 text-muted">Bigger text is easier to read from across the counter.</p>
           <div
-            className="absolute top-1 bottom-1 left-1 rounded-md shadow-sm transition-all duration-300 ease-out"
-            style={{
-              // Width is (Total width - padding) / number of items
-              width: "calc((100% - 8px) / 5)",
-              // Move the block horizontally based on index
-              transform: `translateX(${activeIndex * 100}%)`,
-              background: theme.accent,
-            }}
-          />
-          {fontSizes.map((f) => {
-            const isActive = fontSize === f.value;
-            return (
-              <button
-                key={f.value}
-                onClick={() => setFontSize(f.value)}
-                className="relative z-10 flex-1 flex items-center justify-center text-[13px] font-medium transition-colors duration-300 cursor-pointer"
-                style={{
-                  // If active, use buttonText (usually dark for light accents)
-                  color: isActive ? theme.buttonText : theme.textMuted,
-                }}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+            role="radiogroup"
+            aria-labelledby="text-size-heading"
+            className="mt-4 grid grid-cols-5 gap-1 rounded-2xl border border-line bg-card p-1"
+          >
+            {FONT_SIZES.map((f) => {
+              const active = fontSize === f.value;
+              return (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  aria-label={f.label}
+                  onClick={() => setFontSize(f.value)}
+                  className={`flex min-h-14 flex-col items-center justify-center rounded-xl transition-colors ${
+                    active ? "bg-btn text-btn-fg" : "text-muted hover:text-fg"
+                  }`}
+                >
+                  <span className="font-display leading-none font-bold" style={{ fontSize: f.px }}>
+                    Aa
+                  </span>
+                  <span className="mt-1 hidden text-xs font-semibold sm:block">{f.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
-      <hr className="mb-8 opacity-10" style={{ borderColor: theme.text }} />
-
-      {/* Color Scheme */}
-      <div>
-        <h2 className="text-sm font-medium mb-4" style={{ color: theme.text }}>
-          Themes
-        </h2>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 w-full">
-          {Object.entries(presets).map(([key, preset]) => {
-            const isActive = themeName === key;
-            return (
-              <button
+        <section className="mt-10" aria-labelledby="theme-heading">
+          <h2 id="theme-heading" className="text-2xl font-semibold">
+            Theme
+          </h2>
+          <div
+            role="radiogroup"
+            aria-labelledby="theme-heading"
+            className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+          >
+            {THEME_ORDER.map(([key, preset]) => (
+              <ThemeSwatch
                 key={key}
-                onClick={() => setTheme(key)}
-                className="rounded-lg p-3 text-left transition-all cursor-pointer"
-                style={{
-                  background: preset.card,
-                  border: isActive ? `2px solid ${preset.accent}` : `1px solid ${preset.border}`,
-                }}
+                preset={preset}
+                selected={themeName === key}
+                onSelect={() => setTheme(key)}
+              />
+            ))}
+          </div>
+        </section>
+
+        <section className="mt-10" aria-labelledby="cooking-heading">
+          <h2 id="cooking-heading" className="text-2xl font-semibold">
+            Cooking
+          </h2>
+          <div className="mt-4 flex items-center justify-between gap-4 rounded-2xl border border-line bg-card p-4">
+            <div>
+              <p className="font-semibold">Default servings</p>
+              <p className="text-sm text-muted">Used when you start a new recipe.</p>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Fewer servings"
+                disabled={servings <= 1}
+                onClick={() => setServings(servings - 1)}
+                className="grid size-11 place-items-center rounded-full border border-line disabled:opacity-40"
               >
-                {/* Preview swatches */}
-                <div className="flex gap-1.5 mb-2">
-                  <div
-                    className="w-4 h-4 rounded-full"
-                    style={{ background: preset.sidebar, border: `1px solid ${preset.border}` }}
-                  />
-                  <div className="w-4 h-4 rounded-full" style={{ background: preset.buttonBg }} />
-                  <div
-                    className="w-4 h-4 rounded-full"
-                    style={{ background: preset.bg, border: `1px solid ${preset.border}` }}
-                  />
-                </div>
-                <p className="text-xs font-medium" style={{ color: preset.text }}>
-                  {preset.name}
-                </p>
+                <Minus className="size-4.5" />
               </button>
-            );
-          })}
-        </div>
+              <output className="w-10 text-center font-display text-xl font-bold tabular-nums">
+                {servings}
+              </output>
+              <button
+                type="button"
+                aria-label="More servings"
+                disabled={servings >= 100}
+                onClick={() => setServings(servings + 1)}
+                className="grid size-11 place-items-center rounded-full border border-line disabled:opacity-40"
+              >
+                <Plus className="size-4.5" />
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
-    </div>
+    </>
   );
 }

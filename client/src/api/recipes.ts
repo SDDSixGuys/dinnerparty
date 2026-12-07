@@ -1,126 +1,143 @@
 import { HttpClient, httpClient } from "./http";
+import type { ImageInput, ImageView } from "./types";
+
+export type Difficulty = "easy" | "medium" | "hard";
+
+export interface Ingredient {
+  name: string;
+  quantity?: number;
+  unit?: string;
+  notes?: string;
+  group?: string;
+}
+
+export interface InstructionStep {
+  stepNumber: number;
+  stepName?: string;
+  text: string;
+  timerMinutes?: number;
+  image: ImageView | null;
+  group?: string;
+}
 
 export interface RecipeListItem {
-  _id: string;
+  id: string;
   title: string;
   description?: string;
-  imageUrl?: string;
-  updatedAt: string;
+  image: ImageView | null;
+  isFavorite: boolean;
+  folderIds: string[];
+  cuisine?: string;
+  course?: string;
+  difficulty: Difficulty;
+  totalTimeMinutes: number;
   createdAt: string;
-  isFavorite?: boolean;
+  updatedAt: string;
 }
 
 export interface RecipeDetail extends RecipeListItem {
-  folderIds?: string[];
-  ingredients: Array<{
-    name: string;
-    quantity?: number;
-    unit?: string;
-    notes?: string;
-    group?: string;
-  }>;
-  instructions: Array<{
-    stepNumber: number;
-    stepName?: string;
-    text: string;
-    timerMinutes?: number;
-    imageUrl?: string;
-    group?: string;
-  }>;
+  ingredients: Ingredient[];
+  instructions: InstructionStep[];
+  servings: number;
+  prepTimeMinutes: number;
+  cookTimeMinutes: number;
+  tags: string[];
+  sourceUrl?: string;
+  sourceType: "manual" | "url_import";
+  notes?: string;
+}
+
+/** Body accepted by create/update. Images use ImageInput (upload keys or an echoed ref). */
+export interface RecipeInput {
+  title?: string;
+  description?: string;
+  image?: ImageInput;
+  ingredients?: Ingredient[];
+  instructions?: Array<Omit<InstructionStep, "image"> & { image?: ImageInput }>;
   servings?: number;
   prepTimeMinutes?: number;
   cookTimeMinutes?: number;
   totalTimeMinutes?: number;
-  difficulty?: "easy" | "medium" | "hard";
+  difficulty?: Difficulty;
   cuisine?: string;
   course?: string;
+  tags?: string[];
+  folderIds?: string[];
+  /** null clears the link (update only). */
+  sourceUrl?: string | null;
   notes?: string;
+  isFavorite?: boolean;
+}
+
+export interface RecipeListParams {
+  q?: string;
+  folderId?: string;
+  isFavorite?: boolean;
+  difficulty?: string[];
+  cuisine?: string[];
+  course?: string[];
+  maxTotalTime?: number;
 }
 
 export class RecipeApiClient {
-  private http: HttpClient;
+  private readonly http: HttpClient;
 
   constructor(http: HttpClient) {
     this.http = http;
   }
 
-  list(params?: {
-    q?: string;
-    folderId?: string;
-    tagId?: string;
-    isFavorite?: boolean;
-    difficulty?: string[];
-    cuisine?: string[];
-    course?: string[];
-    maxTotalTime?: number;
-  }) {
+  list(params: RecipeListParams = {}) {
     const qs = new URLSearchParams();
-    if (params?.q) qs.set("q", params.q);
-    if (params?.folderId) qs.set("folderId", params.folderId);
-    if (params?.tagId) qs.set("tagId", params.tagId);
-    if (typeof params?.isFavorite === "boolean") qs.set("isFavorite", String(params.isFavorite));
-
-    if (params?.difficulty?.length) qs.set("difficulty", params.difficulty.join(","));
-    if (params?.cuisine?.length) qs.set("cuisine", params.cuisine.join(","));
-    if (params?.course?.length) qs.set("course", params.course.join(","));
-    if (params?.maxTotalTime !== undefined) qs.set("maxTotalTime", String(params.maxTotalTime));
-
-    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    if (params.q) qs.set("q", params.q);
+    if (params.folderId) qs.set("folderId", params.folderId);
+    if (typeof params.isFavorite === "boolean") qs.set("isFavorite", String(params.isFavorite));
+    if (params.difficulty?.length) qs.set("difficulty", params.difficulty.join(","));
+    if (params.cuisine?.length) qs.set("cuisine", params.cuisine.join(","));
+    if (params.course?.length) qs.set("course", params.course.join(","));
+    if (params.maxTotalTime !== undefined) qs.set("maxTotalTime", String(params.maxTotalTime));
+    const suffix = qs.toString() ? `?${qs}` : "";
     return this.http.json<{ recipes: RecipeListItem[] }>(`/api/recipes${suffix}`);
   }
 
   get(id: string) {
-    return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes/${id}`);
+    return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes/${encodeURIComponent(id)}`);
   }
 
-  create(payload: unknown) {
-    return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes`, {
+  create(payload: RecipeInput) {
+    return this.http.json<{ recipe: RecipeDetail }>("/api/recipes", {
       method: "POST",
       body: JSON.stringify(payload),
     });
   }
 
-  import(payload: unknown) {
-    return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes/import`, {
+  /** Imports from a URL. Costs extra client-side tokens: it's the most expensive call. */
+  import(url: string) {
+    return this.http.json<{ recipe: RecipeDetail }>("/api/recipes/import", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ url }),
+      cost: 5,
     });
   }
 
-  update(id: string, data: unknown) {
-    return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes/${id}`, {
+  /** Imports recipe text the user copied from a page that blocks automatic imports. */
+  importText(text: string, sourceUrl?: string) {
+    return this.http.json<{ recipe: RecipeDetail }>("/api/recipes/import-text", {
+      method: "POST",
+      body: JSON.stringify({ text, ...(sourceUrl && { sourceUrl }) }),
+      cost: 5,
+    });
+  }
+
+  update(id: string, data: RecipeInput) {
+    return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
   }
 
   delete(id: string) {
-    return this.http.json<{ message: string }>(`/api/recipes/${id}`, {
-      method: "DELETE",
-    });
+    return this.http.json<void>(`/api/recipes/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 }
 
 export const recipeApiClient = new RecipeApiClient(httpClient);
-
-// Named exports — same API surface as before, now delegating to the class instance
-export const listRecipes = (params?: {
-  q?: string;
-  folderId?: string;
-  tagId?: string;
-  isFavorite?: boolean;
-  difficulty?: string[];
-  cuisine?: string[];
-  course?: string[];
-  maxTotalTime?: number;
-}) => recipeApiClient.list(params);
-
-export const getRecipe = (id: string) => recipeApiClient.get(id);
-
-export const createRecipe = (payload: unknown) => recipeApiClient.create(payload);
-
-export const importRecipe = (payload: unknown) => recipeApiClient.import(payload);
-
-export const updateRecipe = (id: string, data: unknown) => recipeApiClient.update(id, data);
-
-export const deleteRecipe = (id: string) => recipeApiClient.delete(id);

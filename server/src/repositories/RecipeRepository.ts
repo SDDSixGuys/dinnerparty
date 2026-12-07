@@ -1,117 +1,60 @@
-import { Recipe, IRecipe } from "../models";
-
-export interface RecipeFilters {
-  userId: string;
-  q?: string;
-  folderId?: string;
-  tagId?: string;
-  isFavorite?: boolean;
-  difficulty?: string[];
-  cuisine?: string[];
-  course?: string[];
-  maxTotalTime?: number;
-}
+import { DynamoTable, defaultTable, isConditionalCheckFailed, keys } from "./DynamoTable";
+import { ConflictError } from "../errors/AppError";
+import type { Recipe } from "../models";
 
 export class RecipeRepository {
-  async findByFilters(filters: RecipeFilters): Promise<IRecipe[]> {
-    const query: Record<string, unknown> = { userId: filters.userId };
+  constructor(private readonly table: DynamoTable = defaultTable) {}
 
-    if (filters.folderId) query.folderIds = filters.folderId;
-    if (filters.tagId) query.tags = filters.tagId;
-    if (typeof filters.isFavorite === "boolean") query.isFavorite = filters.isFavorite;
-    if (filters.q?.trim()) {
-      const searchTerm = filters.q.trim();
-      const fuzzyRegex = searchTerm.split("").join(".*");
-
-      query.$or = [
-        { title: { $regex: fuzzyRegex, $options: "i" } },
-        { "ingredients.name": { $regex: fuzzyRegex, $options: "i" } },
-        { description: { $regex: fuzzyRegex, $options: "i" } },
-        { cuisine: { $regex: fuzzyRegex, $options: "i" } },
-        { course: { $regex: fuzzyRegex, $options: "i" } },
-      ];
-    }
-
-    if (filters.difficulty && filters.difficulty.length > 0) {
-      query.difficulty = { $in: filters.difficulty };
-    }
-    if (filters.cuisine && filters.cuisine.length > 0) {
-      // Case-insensitive match or exact match depending on how it's stored. Assume exact for now.
-      query.cuisine = { $in: filters.cuisine };
-    }
-    if (filters.course && filters.course.length > 0) {
-      query.course = { $in: filters.course };
-    }
-    if (filters.maxTotalTime !== undefined) {
-      query.totalTimeMinutes = { $lte: filters.maxTotalTime };
-    }
-
-    // Used AI to write this algorithm. Human reviewed and tested
-    // "Fuzzy" regex search
-
-    let recipes = await Recipe.find(query).sort({ updatedAt: -1 }).limit(200);
-
-    if (filters.q?.trim()) {
-      const term = filters.q.trim().toLowerCase();
-
-      const fuzzyMatchScore = (text: string, search: string) => {
-        if (!text) return 0;
-        const lowerText = text.toLowerCase();
-        if (lowerText.includes(search)) return 1;
-
-        let searchIdx = 0;
-        for (let i = 0; i < lowerText.length; i++) {
-          if (lowerText[i] === search[searchIdx]) {
-            searchIdx++;
-          }
-          if (searchIdx === search.length) return 0.5;
-        }
-        return 0;
-      };
-
-      recipes = recipes.sort((a, b) => {
-        const getScore = (r: IRecipe) => {
-          let score = 0;
-          score += fuzzyMatchScore(r.title, term) * 10;
-
-          if (r.ingredients.some((i) => fuzzyMatchScore(i.name, term) > 0)) {
-            score += 5;
-          }
-
-          score += fuzzyMatchScore(r.cuisine || "", term) * 2;
-          score += fuzzyMatchScore(r.course || "", term) * 2;
-          score += fuzzyMatchScore(r.description || "", term) * 1;
-
-          return score;
-        };
-        return getScore(b) - getScore(a);
-      });
-    }
-
-    return recipes;
+  /** All recipes for a user. Recipes are per-user and small, so filtering happens in memory. */
+  findAllByUser(userId: string): Promise<Recipe[]> {
+    return this.table.queryAll<Recipe>(`USER#${userId}`, "RECIPE#");
   }
 
-  async findOne(id: string, userId: string): Promise<IRecipe | null> {
-    return Recipe.findOne({ _id: id, userId });
+  findOne(id: string, userId: string): Promise<Recipe | null> {
+    return this.table.get<Recipe>(keys.recipe(userId, id));
   }
 
-  async create(data: Record<string, unknown>, userId: string): Promise<IRecipe> {
-    const recipe = new Recipe({ ...data, userId });
-    return recipe.save();
-  }
-
-  async update(
-    id: string,
-    userId: string,
-    updates: Record<string, unknown>
-  ): Promise<IRecipe | null> {
-    return Recipe.findOneAndUpdate({ _id: id, userId }, updates, {
-      new: true,
-      runValidators: true,
+  async create(recipe: Recipe): Promise<Recipe> {
+    await this.table.put(keys.recipe(recipe.userId, recipe.id), recipe, {
+      condition: "attribute_not_exists(PK)",
     });
+    return recipe;
   }
 
-  async delete(id: string, userId: string): Promise<IRecipe | null> {
-    return Recipe.findOneAndDelete({ _id: id, userId });
+  /**
+   * Replaces a recipe using optimistic concurrency: the write only succeeds if the stored
+   * copy still has the `updatedAt` the caller read, so concurrent edits can't silently
+   * overwrite each other.
+   */
+  async replace(recipe: Recipe, expectedUpdatedAt: string): Promise<Recipe> {
+    try {
+      await this.table.put(keys.recipe(recipe.userId, recipe.id), recipe, {
+        condition: "attribute_exists(PK) AND #u = :expected",
+        names: { "#u": "updatedAt" },
+        values: { ":expected": expectedUpdatedAt },
+      });
+      return recipe;
+    } catch (err) {
+      if (isConditionalCheckFailed(err)) {
+        throw new ConflictError("This recipe was changed elsewhere. Reload and try again.");
+      }
+      throw err;
+    }
+  }
+
+  async replaceMany(recipes: Recipe[]): Promise<void> {
+    await this.table.batchWrite(
+      recipes.map((r) => ({ key: keys.recipe(r.userId, r.id), data: r }))
+    );
+  }
+
+  async delete(id: string, userId: string): Promise<boolean> {
+    try {
+      await this.table.delete(keys.recipe(userId, id), "attribute_exists(PK)");
+      return true;
+    } catch (err) {
+      if (isConditionalCheckFailed(err)) return false;
+      throw err;
+    }
   }
 }

@@ -1,100 +1,113 @@
-import { useEffect, useState } from "react";
+import { BookOpen, Link2, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../App";
-import { useTheme } from "../ThemeContext";
-import { listRecipes, type RecipeListItem } from "../api/recipes";
+import { useAuth } from "../auth/AuthContext";
+import Button from "../components/Button";
+import EmptyState from "../components/EmptyState";
+import RecipeRail from "../components/RecipeRail";
+import SearchField from "../components/SearchField";
+import SectionHeader from "../components/SectionHeader";
+import { useRecipeList } from "../hooks/useRecipes";
+import { useShell } from "../hooks/useShell";
+import { greetingFor } from "../lib/format";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const { theme } = useTheme();
   const navigate = useNavigate();
-  const [recent, setRecent] = useState<RecipeListItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { openAddRecipe } = useShell();
+  const [query, setQuery] = useState("");
+  const [greeting] = useState(() => greetingFor(new Date().getHours()));
+  const { data: recipes, isPending, isError, refetch } = useRecipeList();
 
-  useEffect(() => {
-    let cancelled = false;
-    listRecipes()
-      .then((data) => {
-        if (cancelled) return;
-        setRecent((data.recipes || []).slice(0, 6));
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setRecent([]);
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
-      });
+  const sections = useMemo(() => {
+    const all = recipes ?? [];
+    const recent = [...all].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10);
+    const favourites = all.filter((r) => r.isFavorite).slice(0, 10);
+    const quick = all
+      .filter((r) => r.totalTimeMinutes > 0 && r.totalTimeMinutes <= 30)
+      .slice(0, 10);
+    return { recent, favourites, quick };
+  }, [recipes]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const firstName = user?.displayName.split(" ")[0] ?? "";
 
   return (
-    <div className="p-4 md:p-8">
-      <h1 className="text-2xl font-semibold mb-1" style={{ color: theme.text }}>
-        Dashboard
-      </h1>
-      <p className="text-sm" style={{ color: theme.textMuted }}>
-        Welcome back, {user?.username}.
-      </p>
+    <div className="mx-auto max-w-6xl px-safe pt-safe md:px-8">
+      <header className="pt-6 pb-6 md:pt-10">
+        <h1 className="font-display text-[clamp(2rem,6vw,3.25rem)] leading-[1.02] font-bold tracking-[-0.03em]">
+          {greeting}
+          {firstName && ","}
+          {firstName && <span className="block text-muted">{firstName}.</span>}
+        </h1>
+        <form
+          role="search"
+          className="mt-6 max-w-xl"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = query.trim();
+            navigate(q ? `/recipes?q=${encodeURIComponent(q)}` : "/recipes");
+          }}
+        >
+          <SearchField
+            label="Search your recipes"
+            placeholder="Search your recipes"
+            value={query}
+            onChange={setQuery}
+          />
+        </form>
+      </header>
 
-      <div className="mt-8">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-medium" style={{ color: theme.text }}>
-            Recent recipes
-          </h2>
-          <button
-            onClick={() => navigate("/recipes")}
-            className="text-xs cursor-pointer transition-colors"
-            style={{ color: theme.textMuted }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.color = theme.text;
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.color = theme.textMuted;
-            }}
-          >
-            View all
-          </button>
+      {isError && (
+        <div role="alert" className="mb-8 rounded-2xl border border-line bg-card p-5">
+          <p>Couldn't load your recipes.</p>
+          <Button className="mt-3" onClick={() => void refetch()}>
+            Try again
+          </Button>
         </div>
+      )}
 
-        {loading ? (
-          <p className="text-sm" style={{ color: theme.textMuted }}>
-            Loading…
-          </p>
-        ) : recent.length === 0 ? (
-          <p className="text-sm" style={{ color: theme.textMuted }}>
-            No recipes yet.
-          </p>
-        ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
-            {recent.map((r) => (
-              <button
-                key={r._id}
-                onClick={() => navigate(`/recipes/${r._id}`)}
-                className="text-left rounded-lg p-4 transition-colors cursor-pointer"
-                style={{ background: theme.card, border: `1px solid ${theme.border}` }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = theme.accent;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = theme.border;
-                }}
+      {!isPending && !isError && recipes?.length === 0 ? (
+        <EmptyState
+          icon={<BookOpen className="size-7" />}
+          title="Start your recipe box"
+          body="Import a recipe from any website or write down a family favourite. It'll be here whenever you're ready to cook."
+          actions={
+            <>
+              <Button
+                variant="primary"
+                icon={<Link2 className="size-4.5" />}
+                onClick={() => openAddRecipe()}
               >
-                <div className="text-sm font-medium mb-1" style={{ color: theme.text }}>
-                  {r.title}
-                </div>
-                <div className="text-xs line-clamp-2" style={{ color: theme.textMuted }}>
-                  {r.description || "—"}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+                Import from a link
+              </Button>
+              <Button icon={<Plus className="size-4.5" />} onClick={() => navigate("/recipes/new")}>
+                Write a recipe
+              </Button>
+            </>
+          }
+        />
+      ) : (
+        <div className="space-y-10">
+          {(isPending || sections.favourites.length > 0) && (
+            <section>
+              <SectionHeader title="Favourites" to="/recipes?fav=1" />
+              <RecipeRail recipes={recipes && sections.favourites} loading={isPending} />
+            </section>
+          )}
+          {(isPending || sections.recent.length > 0) && (
+            <section>
+              <SectionHeader title="Recently added" to="/recipes" />
+              <RecipeRail recipes={recipes && sections.recent} loading={isPending} />
+            </section>
+          )}
+          {sections.quick.length > 0 && (
+            <section>
+              <SectionHeader title="Ready in 30 minutes" to="/recipes?maxTime=30" />
+              <RecipeRail recipes={sections.quick} />
+            </section>
+          )}
+        </div>
+      )}
     </div>
   );
 }

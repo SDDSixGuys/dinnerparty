@@ -1,41 +1,66 @@
+# Local environment. Emulates the AWS services the app uses:
+#   dynamodb  -> DynamoDB Local          (AWS: DynamoDB)
+#   s3        -> SeaweedFS S3 gateway    (AWS: S3 + CloudFront /images/*)
+#
+# Hot-reload development (recommended day to day):
+#   docker compose up -d dynamodb s3 bootstrap   # emulators + table/bucket
+#   npm run dev                                  # server (tsx watch) + Vite on the host
+#
+# Production-image check (same image that is deployed to Lambda, built for linux/arm64):
+#   docker compose --profile app up --build      # http://localhost:8080
+
+x-local-aws: &local-aws
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  TABLE_NAME: dinnerparty
+  IMAGE_BUCKET: dinnerparty-images
+  DYNAMODB_ENDPOINT: http://dynamodb:8000
+  S3_ENDPOINT: http://s3:8333
+
 services:
-  mongodb:
-    image: mongo:7
-    container_name: dinnerparty-db
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    user: root
+    ports: ["8000:8000"]
+    volumes: [dynamodb_data:/home/dynamodblocal/data]
 
-  server:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-    container_name: dinnerparty-server
-    ports:
-      - "8080:8080"
-    volumes:
-      - .:/app
-      - /app/node_modules
-    env_file:
-      - ./server/.env
-    depends_on:
-      - mongodb
+  s3:
+    image: chrislusf/seaweedfs:4.56
+    command: ["server", "-s3", "-dir=/data", "-s3.port=8333"]
+    ports: ["8333:8333"]
+    volumes: [s3_data:/data]
 
-  client:
-    build:
-      context: .
-      dockerfile: client/Dockerfile
-    container_name: dinnerparty-client
-    ports:
-      - "5173:5173"
-    volumes:
-      - .:/app
-      - /app/node_modules
-    depends_on:
-      - server
+  bootstrap:
+    build: { context: ., platform: linux/arm64 }
+    command: ["dist/scripts/bootstrapLocal.js"]  # distroless entrypoint is already `node`
     environment:
-      - PROXY_TARGET=http://server:8080
+      <<: *local-aws
+      NODE_ENV: development
+      CLIENT_URL: http://localhost:5173
+    depends_on: [dynamodb, s3]
+    restart: on-failure
+
+  app:
+    profiles: [app]
+    build: { context: ., platform: linux/arm64 }
+    ports: ["8080:8080"]
+    environment:
+      <<: *local-aws
+      # development keeps cookies usable over plain http and allows dev login.
+      # To exercise production behaviour, set NODE_ENV=production and GOOGLE_CLIENT_ID
+      # (Chrome treats http://localhost as secure, so __Host- cookies still work there).
+      NODE_ENV: development
+      CLIENT_URL: http://localhost:8080
+      ENABLE_DEV_LOGIN: "true"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      S3_PUBLIC_ENDPOINT: http://localhost:8333
+      IMAGE_PUBLIC_BASE_URL: http://localhost:8333/dinnerparty-images
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
 
 volumes:
-  mongo_data:
+  dynamodb_data:
+  s3_data:
