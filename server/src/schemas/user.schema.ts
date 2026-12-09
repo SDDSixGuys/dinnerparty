@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ALARM_SOUNDS } from "../models/User";
 
 export const updatePreferencesSchema = z
   .object({
@@ -6,6 +7,8 @@ export const updatePreferencesSchema = z
     fontSize: z.enum(["smallest", "small", "default", "large", "largest"]),
     measurementSystem: z.enum(["metric", "imperial"]),
     defaultServings: z.number().int().min(1).max(100),
+    alarmSound: z.enum(ALARM_SOUNDS),
+    alarmVolume: z.number().int().min(0).max(100),
   })
   .partial()
   .strict();

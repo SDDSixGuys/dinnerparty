@@ -12,11 +12,16 @@ export type ImageInput = { uploadKey: string; thumbUploadKey?: string } | ImageR
 
 export type FontSize = "smallest" | "small" | "default" | "large" | "largest";
 
+export type AlarmSound = "chime" | "beep" | "bell" | "digital";
+
 export interface UserPreferences {
   theme: string;
   fontSize: FontSize;
   measurementSystem: "metric" | "imperial";
   defaultServings: number;
+  alarmSound: AlarmSound;
+  /** 0–100 */
+  alarmVolume: number;
 }
 
 export interface User {

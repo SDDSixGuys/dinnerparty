@@ -81,10 +81,20 @@ describe.skipIf(!up)("API (DynamoDB Local)", () => {
     await agent
       .patch("/api/me/preferences")
       .set("Origin", ORIGIN)
-      .send({ theme: "nord", fontSize: "large" })
+      .send({ theme: "nord", fontSize: "large", alarmSound: "bell", alarmVolume: 35 })
       .expect(200);
     const me = await agent.get("/api/me").expect(200);
-    expect(me.body.user.preferences).toMatchObject({ theme: "nord", fontSize: "large" });
+    expect(me.body.user.preferences).toMatchObject({
+      theme: "nord",
+      fontSize: "large",
+      alarmSound: "bell",
+      alarmVolume: 35,
+    });
+    await agent
+      .patch("/api/me/preferences")
+      .set("Origin", ORIGIN)
+      .send({ alarmSound: "airhorn" })
+      .expect(400);
   });
 
   it("supports recipe CRUD, search, and tenant isolation", async () => {

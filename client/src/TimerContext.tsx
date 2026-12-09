@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { BellRing } from "lucide-react";
+import { useAuth } from "./auth/AuthContext";
+import { alarmPlayer } from "./lib/alarm/AlarmPlayer";
 
 export interface Timer {
   id: string;
@@ -41,35 +43,25 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   const [timers, setTimers] = useState<Timer[]>([]);
   const [alarmTimerId, setAlarmTimerId] = useState<string | null>(null);
 
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const audioIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const { user } = useAuth();
+  const alarmSound = user?.preferences.alarmSound ?? "chime";
+  const alarmVolume = user?.preferences.alarmVolume ?? 80;
   const alarmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const beepCountRef = useRef(0);
 
-  const playTone = useCallback(() => {
-    try {
-      const ctx = audioCtxRef.current;
-      if (!ctx) return;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.frequency.value = 880;
-      osc.type = "sine";
-      gain.gain.setValueAtTime(0.3, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.35);
-    } catch {
-      // audio not available
-    }
+  // Any tap keeps audio unlocked, so the alarm can play even if iOS suspended it since the
+  // timer was started (screen lock, switching apps).
+  useEffect(() => {
+    const unlock = () => alarmPlayer.unlock();
+    window.addEventListener("pointerup", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerup", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
   }, []);
 
   const stopAlarmSound = useCallback(() => {
-    if (audioIntervalRef.current) {
-      clearInterval(audioIntervalRef.current);
-      audioIntervalRef.current = null;
-    }
+    alarmPlayer.stop();
     if (alarmTimeoutRef.current) {
       clearTimeout(alarmTimeoutRef.current);
       alarmTimeoutRef.current = null;
@@ -77,20 +69,13 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const playAlarm = useCallback(() => {
-    beepCountRef.current = 0;
-    void audioCtxRef.current?.resume().catch(() => undefined);
-    const doBeep = () => {
-      if (beepCountRef.current % 4 < 3) playTone();
-      beepCountRef.current += 1;
-    };
-    doBeep();
-    audioIntervalRef.current = setInterval(doBeep, 200);
+    void alarmPlayer.start(alarmSound, alarmVolume);
     alarmTimeoutRef.current = setTimeout(() => {
       stopAlarmSound();
       setAlarmTimerId(null);
     }, 60000);
     navigator.vibrate?.([300, 150, 300, 150, 300]);
-  }, [playTone, stopAlarmSound]);
+  }, [alarmSound, alarmVolume, stopAlarmSound]);
 
   const dismissAlarm = useCallback(() => {
     stopAlarmSound();
@@ -138,14 +123,8 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   }, [timers, alarmTimerId, playAlarm]);
 
   const startTimer = useCallback((id: string, label: string, minutes: number) => {
-    // Created inside the tap handler so iOS allows the alarm to play later.
-    if (!audioCtxRef.current) {
-      try {
-        audioCtxRef.current = new AudioContext();
-      } catch {
-        // No Web Audio: the alarm still shows visually.
-      }
-    }
+    // Called from the tap handler, so iOS allows the alarm to play later.
+    alarmPlayer.unlock();
     const now = Date.now();
     setTimers((prev) => {
       const existing = prev.find((t) => t.id === id);
@@ -170,6 +149,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleTimer = useCallback((id: string) => {
+    alarmPlayer.unlock();
     const now = Date.now();
     setTimers((prev) =>
       prev.map((t) => {

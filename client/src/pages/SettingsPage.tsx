@@ -1,7 +1,11 @@
-import { Minus, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Minus, Plus, Volume1, Volume2, VolumeX } from "lucide-react";
 import toast from "react-hot-toast";
-import type { FontSize } from "../api/types";
+import type { AlarmSound, FontSize } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { useDebouncedCallback } from "../hooks/useDebouncedCallback";
+import { alarmPlayer } from "../lib/alarm/AlarmPlayer";
+import { ALARM_SOUNDS } from "../lib/alarm/sounds";
 import { presets, useTheme } from "../ThemeContext";
 import PageHeader from "../components/PageHeader";
 import ThemeSwatch from "../components/ThemeSwatch";
@@ -30,6 +34,45 @@ export default function SettingsPage() {
       toast.error(errorMessage(err, "Couldn't save that setting"))
     );
   };
+
+  const alarmSound = user?.preferences.alarmSound ?? "chime";
+  const savedVolume = user?.preferences.alarmVolume ?? 80;
+  // Slider value while dragging; saved once the user stops moving it.
+  const [draftVolume, setDraftVolume] = useState<number | null>(null);
+  const alarmVolume = draftVolume ?? savedVolume;
+  const previewing = useRef(false);
+
+  const preview = (sound: AlarmSound, volume: number) => {
+    previewing.current = true;
+    void alarmPlayer.start(sound, volume, { loop: false });
+  };
+  useEffect(
+    () => () => {
+      if (previewing.current) alarmPlayer.stop();
+    },
+    []
+  );
+
+  const setAlarmSound = (sound: AlarmSound) => {
+    preview(sound, alarmVolume);
+    updatePreferences({ alarmSound: sound }).catch((err: unknown) =>
+      toast.error(errorMessage(err, "Couldn't save that setting"))
+    );
+  };
+
+  const saveVolume = useDebouncedCallback((value: number) => {
+    updatePreferences({ alarmVolume: value })
+      .catch((err: unknown) => toast.error(errorMessage(err, "Couldn't save that setting")))
+      .finally(() => setDraftVolume(null));
+  }, 400);
+
+  const changeVolume = (value: number) => {
+    setDraftVolume(value);
+    alarmPlayer.setVolume(value);
+    saveVolume(value);
+  };
+
+  const VolumeIcon = alarmVolume === 0 ? VolumeX : alarmVolume < 50 ? Volume1 : Volume2;
 
   return (
     <>
@@ -124,6 +167,62 @@ export default function SettingsPage() {
               >
                 <Plus className="size-4.5" />
               </button>
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-2xl border border-line bg-card p-4">
+            <p id="alarm-sound-heading" className="font-semibold">
+              Timer alarm
+            </p>
+            <p className="text-sm text-muted">
+              Plays when a timer finishes. Tap a sound to hear it.
+            </p>
+            <div
+              role="radiogroup"
+              aria-labelledby="alarm-sound-heading"
+              className="mt-4 grid grid-cols-2 gap-1 rounded-2xl border border-line p-1 sm:grid-cols-4"
+            >
+              {ALARM_SOUNDS.map((s) => {
+                const active = alarmSound === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setAlarmSound(s.id)}
+                    className={`min-h-12 rounded-xl font-semibold transition-colors ${
+                      active ? "bg-btn text-btn-fg" : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Play alarm sound"
+                onClick={() => preview(alarmSound, alarmVolume)}
+                className="grid size-11 shrink-0 place-items-center rounded-full border border-line hover:border-accent"
+              >
+                <VolumeIcon className="size-5" />
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={alarmVolume}
+                aria-label="Alarm volume"
+                aria-valuetext={`${alarmVolume}%`}
+                onChange={(e) => changeVolume(Number(e.target.value))}
+                className="h-11 min-w-0 flex-1 accent-accent"
+              />
+              <output className="w-12 text-right font-display font-bold tabular-nums">
+                {alarmVolume}%
+              </output>
             </div>
           </div>
         </section>

@@ -1,12 +1,17 @@
 export type ThemeName = string;
 export type FontSize = "smallest" | "small" | "default" | "large" | "largest";
 export type MeasurementSystem = "metric" | "imperial";
+export const ALARM_SOUNDS = ["chime", "beep", "bell", "digital"] as const;
+export type AlarmSound = (typeof ALARM_SOUNDS)[number];
 
 export interface UserPreferences {
   theme: ThemeName;
   fontSize: FontSize;
   measurementSystem: MeasurementSystem;
   defaultServings: number;
+  alarmSound: AlarmSound;
+  /** 0–100 */
+  alarmVolume: number;
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -14,6 +19,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   fontSize: "default",
   measurementSystem: "imperial",
   defaultServings: 4,
+  alarmSound: "chime",
+  alarmVolume: 80,
 };
 
 export interface User {
