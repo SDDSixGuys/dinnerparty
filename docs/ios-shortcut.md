@@ -6,7 +6,7 @@ signed-in user confirms. Nothing is fetched server-side.
 
 Flow: Safari → Share → Save to DinnerParty → JavaScript reads the page's schema.org Recipe
 JSON-LD (or, if there is none, its visible text) → opens
-`https://dinnerparty.us/import#url=…&recipe=…` → user taps "Save to my recipes" →
+`https://www.dinnerparty.us/import#url=…&recipe=…` → user taps "Save to my recipes" →
 `POST /api/recipes/import-page`.
 
 The payload travels in the URL fragment, which browsers never send to the server, so page
@@ -37,7 +37,7 @@ Link**. Anyone opening that link gets an **Add Shortcut** button.
 ## Script
 
 ```js
-var APP = "https://dinnerparty.us/import";
+var APP = "https://www.dinnerparty.us/import";
 // Same caps as the server's importPageSchema.
 var MAX_RECIPE = 80000;
 var MAX_TEXT = 20000;
