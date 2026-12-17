@@ -8,6 +8,7 @@ import {
   CreateRecipePage,
   DashboardPage,
   EditRecipePage,
+  ImportPage,
   ProfilePage,
   RecipeDetailPage,
   RecipesPage,
@@ -16,7 +17,7 @@ import {
 } from "./lazyPages";
 
 interface FromState {
-  from?: { pathname: string; search: string };
+  from?: { pathname: string; search: string; hash?: string };
 }
 
 export default function AppRoutes() {
@@ -33,7 +34,7 @@ export default function AppRoutes() {
   if (loading) return <Splash />;
 
   const from = (location.state as FromState | null)?.from;
-  const signedInHome = from ? `${from.pathname}${from.search}` : "/dashboard";
+  const signedInHome = from ? `${from.pathname}${from.search}${from.hash ?? ""}` : "/dashboard";
   const requireUser = user ? (
     <AppShell />
   ) : (
@@ -44,7 +45,8 @@ export default function AppRoutes() {
       state={
         signedOutDeliberately
           ? undefined
-          : { from: { pathname: location.pathname, search: location.search } }
+          : // The hash carries an iOS Shortcut import (/import#...), so it survives sign-in too.
+            { from: { pathname: location.pathname, search: location.search, hash: location.hash } }
       }
     />
   );
@@ -61,6 +63,7 @@ export default function AppRoutes() {
           <Route path="/recipes/:id/edit" element={<EditRecipePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/import" element={<ImportPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
