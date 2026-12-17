@@ -5,7 +5,8 @@ import type { FolderRepository } from "../repositories/FolderRepository";
 import type { RecipeRepository } from "../repositories/RecipeRepository";
 import type { CreateRecipeInput, ImageInput, UpdateRecipeInput } from "../schemas/recipe.schema";
 import type { ImageService, ImageView } from "./ImageService";
-import type { ImportedRecipe, RecipeImporter } from "./import/RecipeImporter";
+import type { ImportedRecipe, RecipeImporter, SharedPage } from "./import/RecipeImporter";
+import type { PageImage } from "./import/types";
 
 const MAX_RECIPES_PER_USER = 2000;
 /**
@@ -133,6 +134,20 @@ export class RecipeService {
     await this.assertCapacity(userId);
     const imported = await this.importer.importText(text, userId, sourceUrl);
     return this.saveImported(imported, userId, sourceUrl);
+  }
+
+  /** Scanned PDF pages (JPEG) are read in memory and discarded; only the recipe is saved. */
+  async importFromScannedPages(pages: PageImage[], userId: string): Promise<RecipeView> {
+    await this.assertCapacity(userId);
+    const imported = await this.importer.importScannedPages(pages, userId);
+    return this.saveImported(imported, userId, undefined);
+  }
+
+  /** A page handed over by the iOS Shortcut; the source link is kept like any URL import. */
+  async importFromSharedPage(page: SharedPage, userId: string): Promise<RecipeView> {
+    await this.assertCapacity(userId);
+    const imported = await this.importer.importSharedPage(page, userId);
+    return this.saveImported(imported, userId, page.sourceUrl);
   }
 
   private async assertCapacity(userId: string): Promise<void> {

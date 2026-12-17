@@ -22,6 +22,9 @@ export function logPath(url: string): string {
   return path.length > 120 ? `${path.slice(0, 120)}…` : path;
 }
 
+/** Relative to /api. Parsed with a larger limit in routes/index.ts. */
+const SCANNED_PDF_IMPORT_PATH = "/recipes/import-pdf";
+
 const STATIC_DIR = process.env.STATIC_DIR ?? path.resolve(__dirname, "../public");
 const GOOGLE_GSI = "https://accounts.google.com/gsi/";
 
@@ -64,8 +67,14 @@ export function createApp() {
 
   if (env.NODE_ENV !== "test") app.use(morgan(isProduction ? ACCESS_LOG_FORMAT : "dev"));
 
-  // Recipes are text-only now (images go straight to S3), so bodies stay small.
-  app.use("/api", express.json({ limit: "128kb" }));
+  // Recipes are text-only now (images go straight to S3), so bodies stay small. Scanned-PDF
+  // import is the one exception: its route parses its own (capped) body after auth.
+  const smallJson = express.json({ limit: "128kb" });
+  app.use("/api", (req, res, next) =>
+    req.method === "POST" && req.path === SCANNED_PDF_IMPORT_PATH
+      ? next()
+      : smallJson(req, res, next)
+  );
   app.use("/api", cookieParser());
   app.use("/api", rateLimit({ name: "global", capacity: 120, refillPerSecond: 2 }));
   app.use("/api", requireSameOrigin);

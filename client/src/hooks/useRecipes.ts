@@ -13,6 +13,7 @@ import {
   type RecipeListItem,
   type RecipeListParams,
 } from "../api/recipes";
+import { hasUsableText } from "../lib/pdf/textLines";
 import { queryKeys } from "../lib/queryKeys";
 import { loadRecipeDetailPage } from "../routes/lazyPages";
 
@@ -102,6 +103,52 @@ export function useImportRecipeText() {
   return useMutation({
     mutationFn: ({ text, sourceUrl }: { text: string; sourceUrl?: string }) =>
       recipeApiClient.importText(text, sourceUrl).then((r) => r.recipe),
+    onSuccess: (recipe) => storeRecipe(qc, recipe),
+  });
+}
+
+export function useImportSharedPage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (page: { sourceUrl: string; recipeJson?: string; text?: string }) =>
+      recipeApiClient.importPage(page).then((r) => r.recipe),
+    onSuccess: (recipe) => storeRecipe(qc, recipe),
+  });
+}
+
+export type PdfImportStage = "reading" | "importing";
+
+/**
+ * Text PDFs: the text is extracted in the browser and sent like a pasted recipe. Scanned PDFs
+ * (no usable text): a few pages are rendered to JPEG and read by the AI importer. Either way
+ * the PDF itself is never uploaded or stored.
+ */
+export function useImportRecipePdf() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      file,
+      onStage,
+    }: {
+      file: File;
+      onStage?: (stage: PdfImportStage) => void;
+    }) => {
+      onStage?.("reading");
+      // PDF.js is large; it's only downloaded once someone actually picks a PDF.
+      const { openPdf } = await import("../lib/pdf/pdfReader");
+      const pdf = await openPdf(file);
+      try {
+        if (hasUsableText(pdf.text)) {
+          onStage?.("importing");
+          return (await recipeApiClient.importText(pdf.text)).recipe;
+        }
+        const pages = await pdf.renderPages();
+        onStage?.("importing");
+        return (await recipeApiClient.importScannedPdf(pages)).recipe;
+      } finally {
+        void pdf.close();
+      }
+    },
     onSuccess: (recipe) => storeRecipe(qc, recipe),
   });
 }

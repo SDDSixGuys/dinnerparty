@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { controllers } from "../container";
 import { requireAuth } from "../middleware/auth.middleware";
 import { rateLimit } from "../middleware/rateLimit.middleware";
@@ -8,8 +8,11 @@ import { createFolderSchema, moveFolderSchema, updateFolderSchema } from "../sch
 import {
   createRecipeSchema,
   importRecipeSchema,
+  importPageSchema,
+  importScannedPdfSchema,
   importTextSchema,
   listRecipesQuerySchema,
+  SCAN_BODY_LIMIT_BYTES,
   updateRecipeSchema,
 } from "../schemas/recipe.schema";
 import { createUploadSchema } from "../schemas/upload.schema";
@@ -69,6 +72,21 @@ apiRouter.post(
   importLimit,
   validate(importTextSchema),
   recipe.importFromText
+);
+apiRouter.post(
+  "/recipes/import-page",
+  importLimit,
+  validate(importPageSchema),
+  recipe.importFromPage
+);
+// Scanned PDFs: the app-wide 128 KB JSON parser skips this path (see app.ts); its larger body is
+// parsed here, only after auth and the import rate limit, and is never stored.
+apiRouter.post(
+  "/recipes/import-pdf",
+  importLimit,
+  express.json({ limit: SCAN_BODY_LIMIT_BYTES }),
+  validate(importScannedPdfSchema),
+  recipe.importFromScannedPdf
 );
 apiRouter.post("/recipes", validate(createRecipeSchema), recipe.create);
 apiRouter.get("/recipes/:id", recipe.get);

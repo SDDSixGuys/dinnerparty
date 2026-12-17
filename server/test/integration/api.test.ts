@@ -175,6 +175,39 @@ describe.skipIf(!up)("API (DynamoDB Local)", () => {
       .set("Origin", ORIGIN)
       .send({ title: "x", folderIds: ["00000000-0000-4000-8000-000000000000"] })
       .expect(404);
+
+    // Scanned-PDF import: in-memory, with a larger body cap on that route only.
+    const page = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60)]);
+    await request(app)
+      .post("/api/recipes/import-pdf")
+      .set("Origin", ORIGIN)
+      .send({ pages: [page.toString("base64")] })
+      .expect(401);
+
+    const res = await agent
+      .post("/api/recipes/import-pdf")
+      .set("Origin", ORIGIN)
+      .send({ pages: [page.toString("base64")] })
+      .expect(201);
+    expect(res.body.recipe.title).toMatch(/mock/i);
+    expect(res.body.recipe.sourceUrl).toBeUndefined();
+
+    await agent
+      .post("/api/recipes/import-pdf")
+      .set("Origin", ORIGIN)
+      .send({ pages: [Buffer.from("%PDF-1.7 not a jpeg").toString("base64")] })
+      .expect(400);
+    await agent
+      .post("/api/recipes/import-pdf")
+      .set("Origin", ORIGIN)
+      .send({ pages: ["A".repeat(4_300_000)] })
+      .expect(413);
+    // The larger limit applies to this route only; everything else keeps the 128 KB cap.
+    await agent
+      .post("/api/recipes/import-text")
+      .set("Origin", ORIGIN)
+      .send({ text: "x".repeat(200_000) })
+      .expect(413);
   });
 
   it("rejects recipes too large to store safely", async () => {

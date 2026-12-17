@@ -46,7 +46,7 @@ function setup(perUser = 5) {
     fallback,
     normalizer: new RecipeNormalizer(),
     quotas,
-    limits: { perUserDaily: perUser, aiGlobalDaily: 5 },
+    limits: { perUserDaily: perUser, aiGlobalDaily: 5, aiPerUserHourly: 5 },
   });
   return { importer, quotas, fallback };
 }

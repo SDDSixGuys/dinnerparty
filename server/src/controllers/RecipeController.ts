@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import type { RecipeService } from "../services/RecipeService";
+import type { PageImage } from "../services/import/types";
 
 const csv = (val?: string) =>
   val
@@ -58,6 +59,27 @@ export class RecipeController {
     try {
       const { text, sourceUrl } = req.body as { text: string; sourceUrl?: string };
       const recipe = await this.recipeService.importFromText(text, req.user!.userId, sourceUrl);
+      res.status(201).json({ recipe });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  /** Sent by the iOS Shortcut via the /import page; validated by importPageSchema. */
+  importFromPage = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const recipe = await this.recipeService.importFromSharedPage(req.body, req.user!.userId);
+      res.status(201).json({ recipe });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  /** Body was decoded and checked (JPEG magic bytes, size caps) by importScannedPdfSchema. */
+  importFromScannedPdf = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { pages } = req.body as { pages: PageImage[] };
+      const recipe = await this.recipeService.importFromScannedPages(pages, req.user!.userId);
       res.status(201).json({ recipe });
     } catch (err) {
       next(err);

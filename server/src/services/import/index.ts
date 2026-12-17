@@ -41,6 +41,7 @@ export function createRecipeImporter(quotas: QuotaRepository): RecipeImporter {
     limits: {
       perUserDaily: env.IMPORT_DAILY_LIMIT_PER_USER,
       aiGlobalDaily: env.AI_DAILY_LIMIT_GLOBAL,
+      aiPerUserHourly: env.AI_HOURLY_LIMIT_PER_USER,
     },
   });
 }

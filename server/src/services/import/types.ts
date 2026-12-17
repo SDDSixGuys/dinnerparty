@@ -31,10 +31,21 @@ export interface RawRecipe {
   notes?: unknown;
 }
 
+/**
+ * One page of a scanned document, rendered to JPEG by the client. Held in memory only for the
+ * duration of the request: never written to disk, S3, the database or the logs.
+ */
+export interface PageImage {
+  format: "jpeg";
+  bytes: Uint8Array;
+}
+
 /** Strategy for pulling a recipe out of a page. Returns null when the page has none. */
 export interface RecipeExtractor {
   readonly name: string;
   extract(page: FetchedPage): Promise<RawRecipe | null>;
+  /** Reads a recipe from page images (scanned PDFs). Only extractors that can see implement it. */
+  extractFromImages?(pages: PageImage[]): Promise<RawRecipe | null>;
 }
 
 /** The subset of QuotaRepository the importer needs (lets tests use an in-memory fake). */

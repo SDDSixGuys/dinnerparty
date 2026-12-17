@@ -52,12 +52,15 @@ const STEW: RawRecipe = {
   instructions: [{ text: "Simmer." }],
 };
 
+const NOW = new Date("2026-12-17T18:20:00Z");
+
 function setup(opts: {
   html?: string;
   fetcher?: PageFetcher;
   fallback?: RecipeExtractor | null;
   perUser?: number;
   aiGlobal?: number;
+  aiHourly?: number;
 }) {
   const quotas = new FakeQuotas();
   const fallback = opts.fallback === undefined ? llm(async () => STEW) : opts.fallback;
@@ -67,13 +70,19 @@ function setup(opts: {
     fallback,
     normalizer: new RecipeNormalizer(),
     quotas,
-    limits: { perUserDaily: opts.perUser ?? 5, aiGlobalDaily: opts.aiGlobal ?? 5 },
+    limits: {
+      perUserDaily: opts.perUser ?? 5,
+      aiGlobalDaily: opts.aiGlobal ?? 5,
+      aiPerUserHourly: opts.aiHourly ?? 5,
+    },
+    now: () => NOW,
   });
   return { importer, quotas, fallback };
 }
 
 const URL = "https://example.com/r";
 const userScope = quotaScopes.user("u1");
+const hourScope = quotaScopes.aiUserHour("u1", NOW);
 
 describe("UrlRecipeImporter", () => {
   it("uses JSON-LD without calling the LLM or touching the AI quota", async () => {
@@ -112,8 +121,9 @@ describe("UrlRecipeImporter", () => {
     expect(err).toBeInstanceOf(ServiceUnavailableError);
     expect((err as Error).message).toMatch(/structured recipe data/);
     expect(fallback?.extract).not.toHaveBeenCalled();
-    expect(quotas.refunds).toEqual([userScope]);
+    expect(quotas.refunds.sort()).toEqual([hourScope, userScope].sort());
     expect(quotas.used.get(userScope)).toBe(0);
+    expect(quotas.used.get(hourScope)).toBe(0);
   });
 
   it("refunds both units when Bedrock rejected the call before running the model", async () => {
@@ -122,9 +132,31 @@ describe("UrlRecipeImporter", () => {
     });
     const { importer, quotas } = setup({ html: PLAIN_PAGE, fallback: failing });
     await expect(importer.import(URL, "u1")).rejects.toBeInstanceOf(ServiceUnavailableError);
-    expect(quotas.refunds.sort()).toEqual([quotaScopes.ai, userScope].sort());
+    expect(quotas.refunds.sort()).toEqual([quotaScopes.ai, hourScope, userScope].sort());
     expect(quotas.used.get(quotaScopes.ai)).toBe(0);
     expect(quotas.used.get(userScope)).toBe(0);
+    expect(quotas.used.get(hourScope)).toBe(0);
+  });
+
+  it("caps AI imports per user per hour, says when they reset, and leaves the global cap alone", async () => {
+    const { importer, quotas, fallback } = setup({ html: PLAIN_PAGE, aiHourly: 2 });
+    await importer.import(URL, "u1");
+    await importer.import(URL, "u1");
+    const err = await importer.import(URL, "u1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TooManyRequestsError);
+    // NOW is 18:20 UTC, so the allowance comes back at 19:00.
+    expect((err as Error).message).toMatch(/2 AI imports for this hour.*40 minutes/);
+    expect(fallback?.extract).toHaveBeenCalledTimes(2);
+    expect(quotas.used.get(quotaScopes.ai)).toBe(2);
+    // Hitting the hourly cap isn't the user's URL's fault, so the daily unit comes back.
+    expect(quotas.used.get(userScope)).toBe(2);
+  });
+
+  it("doesn't count JSON-LD imports against the hourly AI allowance", async () => {
+    const { importer, quotas } = setup({ aiHourly: 1 });
+    await importer.import(URL, "u1");
+    await importer.import(URL, "u1");
+    expect(quotas.used.has(hourScope)).toBe(false);
   });
 
   it("keeps both units when the LLM call may have been billed (e.g. timed out)", async () => {

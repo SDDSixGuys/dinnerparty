@@ -46,6 +46,7 @@ const envSchema = z.object({
   BEDROCK_MODEL_ID: z.string().default("us.anthropic.claude-haiku-4-5-20251001-v1:0"),
   IMPORT_DAILY_LIMIT_PER_USER: z.coerce.number().int().nonnegative().default(15),
   AI_DAILY_LIMIT_GLOBAL: z.coerce.number().int().nonnegative().default(40),
+  AI_HOURLY_LIMIT_PER_USER: z.coerce.number().int().nonnegative().default(5),
   // Presigned photo uploads across all users per day. Sign-up is free, so per-user caps alone
   // don't bound S3 growth; this does (each upload is at most ~2.4 MB full + thumbnail).
   UPLOAD_DAILY_LIMIT_GLOBAL: z.coerce.number().int().nonnegative().default(300),

@@ -1,14 +1,14 @@
-import { Link2, PencilLine } from "lucide-react";
+import { FileText, Link2, PencilLine } from "lucide-react";
 import { useState } from "react";
-import toast from "react-hot-toast";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ApiError } from "../api/http";
-import { recipeApiClient, type RecipeDetail } from "../api/recipes";
+import { useFinishImport } from "../hooks/useFinishImport";
 import { useImportRecipe } from "../hooks/useRecipes";
 import { errorMessage } from "../lib/errors";
 import { INPUT_CLASS } from "../lib/inputStyles";
 import Button from "./Button";
 import PasteRecipeForm from "./PasteRecipeForm";
+import PdfImportForm from "./PdfImportForm";
 import Sheet from "./Sheet";
 
 interface AddRecipeSheetProps {
@@ -18,7 +18,6 @@ interface AddRecipeSheetProps {
 }
 
 function ImportForm({ folderId, onDone }: { folderId?: string; onDone: () => void }) {
-  const navigate = useNavigate();
   const importRecipe = useImportRecipe();
   const [url, setUrl] = useState("");
   const [pasteMode, setPasteMode] = useState(false);
@@ -28,16 +27,7 @@ function ImportForm({ folderId, onDone }: { folderId?: string; onDone: () => voi
     return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   };
 
-  const finish = async (recipe: RecipeDetail) => {
-    if (folderId) {
-      await recipeApiClient
-        .update(recipe.id, { folderIds: [...new Set([...recipe.folderIds, folderId])] })
-        .catch(() => undefined);
-    }
-    toast.success("Recipe imported");
-    onDone();
-    navigate(`/recipes/${recipe.id}`);
-  };
+  const finish = useFinishImport(folderId, onDone);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,6 +106,7 @@ function ImportForm({ folderId, onDone }: { folderId?: string; onDone: () => voi
 }
 
 export default function AddRecipeSheet({ open, onClose, folderId }: AddRecipeSheetProps) {
+  const finish = useFinishImport(folderId, onClose);
   return (
     <Sheet open={open} onClose={onClose} title="Add a recipe">
       <Link
@@ -143,6 +134,19 @@ export default function AddRecipeSheet({ open, onClose, folderId }: AddRecipeShe
           </span>
         </div>
         <ImportForm folderId={folderId} onDone={onClose} />
+      </div>
+
+      <div className="mt-3 rounded-2xl border border-line bg-bg p-4">
+        <div className="flex items-center gap-4">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
+            <FileText className="size-5" aria-hidden />
+          </span>
+          <span>
+            <span className="block font-semibold">Import from a PDF</span>
+            <span className="block text-sm text-muted">Recipe cards, cookbook pages or scans</span>
+          </span>
+        </div>
+        <PdfImportForm onImported={finish} />
       </div>
     </Sheet>
   );

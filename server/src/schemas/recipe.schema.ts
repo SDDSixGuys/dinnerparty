@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { matchesMagicBytes } from "../services/ImageService";
+import type { PageImage } from "../services/import/types";
 
 const text = (max: number) => z.string().trim().max(max);
 const minutes = z.number().int().min(0).max(10_080);
@@ -102,6 +104,64 @@ export const importTextSchema = z
       .url({ protocol: /^https?$/ })
       .max(2048)
       .optional(),
+  })
+  .strict();
+
+/*
+ * iOS Shortcut hand-off. Both payloads are capped so the JSON body (the recipe JSON is itself
+ * escaped inside it) stays under the app-wide 128 KB parser limit.
+ */
+export const importPageSchema = z
+  .object({
+    sourceUrl: z.url({ protocol: /^https?$/ }).max(2048, "URL is too long"),
+    recipeJson: z.string().max(80_000, "That recipe is too large to import").optional(),
+    text: z
+      .string()
+      .trim()
+      .max(20_000, "That page has too much text to import")
+      .optional()
+      .transform((t) => t || undefined),
+  })
+  .strict()
+  .refine((b) => b.recipeJson || (b.text && b.text.length >= 20), {
+    message: "We couldn't find a recipe on that page",
+  });
+
+/*
+ * Scanned-PDF import: the browser renders up to MAX_SCAN_PAGES pages to JPEG (long edge
+ * ~1568px, which is all the vision model uses anyway) and sends them base64-encoded. The caps
+ * keep the JSON body (base64 is 4/3 of the bytes) well under the Lambda Function URL's 6 MB
+ * request limit and each image far under Bedrock's 3.75 MB image limit, and bound the AI cost
+ * of a single import to a few thousand input tokens.
+ */
+export const MAX_SCAN_PAGES = 4;
+export const MAX_SCAN_PAGE_BYTES = 1_000_000;
+export const MAX_SCAN_TOTAL_BYTES = 3_000_000;
+/** Body-parser limit for POST /recipes/import-pdf: the base64 payload plus JSON framing. */
+export const SCAN_BODY_LIMIT_BYTES = Math.ceil(MAX_SCAN_TOTAL_BYTES / 3) * 4 + 4096;
+
+const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
+
+const scannedPageSchema = z
+  .base64("Each page must be a base64-encoded JPEG")
+  .max(base64Length(MAX_SCAN_PAGE_BYTES), "A page image is too large")
+  .transform((s) => new Uint8Array(Buffer.from(s, "base64")))
+  .refine((b) => b.length > 0 && b.length <= MAX_SCAN_PAGE_BYTES, "A page image is too large")
+  .refine((b) => matchesMagicBytes(b, "image/jpeg"), "Each page must be a JPEG image")
+  .transform((bytes): PageImage => ({ format: "jpeg", bytes }));
+
+export const importScannedPdfSchema = z
+  .object({
+    pages: z
+      .array(z.string())
+      .min(1, "Add at least one page")
+      .max(MAX_SCAN_PAGES, `Send at most ${MAX_SCAN_PAGES} pages`)
+      // Checked on the encoded strings so an oversized body is refused before decoding it.
+      .refine(
+        (pages) => pages.reduce((n, p) => n + p.length, 0) <= base64Length(MAX_SCAN_TOTAL_BYTES),
+        "That PDF is too large to read"
+      )
+      .pipe(z.array(scannedPageSchema)),
   })
   .strict();
 

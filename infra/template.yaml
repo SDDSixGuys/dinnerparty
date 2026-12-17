@@ -70,6 +70,10 @@ Parameters:
   ImportDailyLimitPerUser:
     Type: Number
     Default: 15
+  AiHourlyLimitPerUser:
+    Type: Number
+    Default: 5
+    Description: Max LLM-assisted imports per user per clock hour (stops one account draining the daily AI cap).
   UploadDailyLimitGlobal:
     Type: Number
     Default: 300
@@ -279,6 +283,7 @@ Resources:
           BEDROCK_MODEL_ID: !Ref BedrockModelId
           AI_DAILY_LIMIT_GLOBAL: !Ref AiDailyLimitGlobal
           IMPORT_DAILY_LIMIT_PER_USER: !Ref ImportDailyLimitPerUser
+          AI_HOURLY_LIMIT_PER_USER: !Ref AiHourlyLimitPerUser
           UPLOAD_DAILY_LIMIT_GLOBAL: !Ref UploadDailyLimitGlobal
           SIGNUP_DAILY_LIMIT_GLOBAL: !Ref SignupDailyLimitGlobal
           SIGNIN_DAILY_LIMIT_PER_USER: !Ref SigninDailyLimitPerUser

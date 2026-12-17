@@ -128,6 +128,27 @@ export class RecipeApiClient {
     });
   }
 
+  /** Imports a page handed over by the iOS Shortcut (its Recipe JSON-LD or visible text). */
+  importPage(page: { sourceUrl: string; recipeJson?: string; text?: string }) {
+    return this.http.json<{ recipe: RecipeDetail }>("/api/recipes/import-page", {
+      method: "POST",
+      body: JSON.stringify(page),
+      cost: 5,
+    });
+  }
+
+  /**
+   * Imports a scanned (image-only) PDF: the browser renders up to 4 pages to JPEG and sends
+   * them base64-encoded. The server reads them in memory and stores only the recipe.
+   */
+  importScannedPdf(pages: string[]) {
+    return this.http.json<{ recipe: RecipeDetail }>("/api/recipes/import-pdf", {
+      method: "POST",
+      body: JSON.stringify({ pages }),
+      cost: 5,
+    });
+  }
+
   update(id: string, data: RecipeInput) {
     return this.http.json<{ recipe: RecipeDetail }>(`/api/recipes/${encodeURIComponent(id)}`, {
       method: "PATCH",
