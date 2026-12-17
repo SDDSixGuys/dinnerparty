@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Minus, Plus, Volume1, Volume2, VolumeX } from "lucide-react";
+import { ChevronRight, Minus, Plus, Share, Volume1, Volume2, VolumeX } from "lucide-react";
+import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import type { AlarmSound, FontSize } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -225,6 +226,27 @@ export default function SettingsPage() {
               </output>
             </div>
           </div>
+        </section>
+
+        <section className="mt-10" aria-labelledby="importing-heading">
+          <h2 id="importing-heading" className="text-2xl font-semibold">
+            Importing recipes
+          </h2>
+          <Link
+            to="/shortcut"
+            className="mt-4 flex min-h-16 items-center gap-4 rounded-2xl border border-line bg-card p-4 transition-colors hover:border-accent"
+          >
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
+              <Share className="size-5" aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">iPhone Shortcut</span>
+              <span className="block text-sm text-muted">
+                Save recipes straight from Safari, from any site.
+              </span>
+            </span>
+            <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
+          </Link>
         </section>
       </div>
     </>

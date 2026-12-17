@@ -13,6 +13,7 @@ import {
   RecipeDetailPage,
   RecipesPage,
   SettingsPage,
+  ShortcutGuidePage,
   SignInPage,
 } from "./lazyPages";
 
@@ -64,6 +65,7 @@ export default function AppRoutes() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/import" element={<ImportPage />} />
+          <Route path="/shortcut" element={<ShortcutGuidePage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

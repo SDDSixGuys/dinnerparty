@@ -15,4 +15,5 @@ export const CreateRecipePage = lazy(loadRecipeFormPage);
 export const EditRecipePage = lazy(() => import("../pages/EditRecipePage"));
 export const SettingsPage = lazy(() => import("../pages/SettingsPage"));
 export const ImportPage = lazy(() => import("../pages/ImportPage"));
+export const ShortcutGuidePage = lazy(() => import("../pages/ShortcutGuidePage"));
 export const ProfilePage = lazy(() => import("../pages/ProfilePage"));

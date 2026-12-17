@@ -1,6 +1,6 @@
 import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Button from "../components/Button";
 import PageHeader from "../components/PageHeader";
 import { useFinishImport } from "../hooks/useFinishImport";
@@ -70,7 +70,13 @@ export default function ImportPage() {
           <div className="rounded-2xl bg-card p-5">
             <h2 className="text-lg font-semibold">Nothing to import</h2>
             <p className="mt-2 text-sm text-muted">
-              Open a recipe in Safari, tap Share, then choose the DinnerParty shortcut.
+              Open a recipe in Safari, tap Share, then choose Save to DinnerParty.{" "}
+              <Link
+                to="/shortcut"
+                className="font-medium text-accent underline-offset-2 hover:underline"
+              >
+                How to set it up
+              </Link>
             </p>
             <Button variant="secondary" size="lg" className="mt-5 w-full" onClick={cancel}>
               Go to dashboard

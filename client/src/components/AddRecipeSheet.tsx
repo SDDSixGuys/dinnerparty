@@ -1,4 +1,4 @@
-import { FileText, Link2, PencilLine } from "lucide-react";
+import { ChevronRight, FileText, Link2, PencilLine, Share } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api/http";
@@ -6,6 +6,7 @@ import { useFinishImport } from "../hooks/useFinishImport";
 import { useImportRecipe } from "../hooks/useRecipes";
 import { errorMessage } from "../lib/errors";
 import { INPUT_CLASS } from "../lib/inputStyles";
+import { isIOS } from "../lib/shortcut";
 import Button from "./Button";
 import PasteRecipeForm from "./PasteRecipeForm";
 import PdfImportForm from "./PdfImportForm";
@@ -46,11 +47,26 @@ function ImportForm({ folderId, onDone }: { folderId?: string; onDone: () => voi
       sourceUrl = undefined;
     }
     return (
-      <PasteRecipeForm
-        sourceUrl={sourceUrl}
-        reason={siteBlocked ? importRecipe.error?.message : undefined}
-        onImported={finish}
-      />
+      <>
+        {isIOS() && (
+          <Link
+            to="/shortcut"
+            className="mt-3 flex items-center gap-3 rounded-xl bg-accent/10 p-3 text-sm"
+          >
+            <Share className="size-5 shrink-0 text-accent" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="font-semibold">Easier on iPhone:</span> save it straight from Safari
+              with our Shortcut.
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+          </Link>
+        )}
+        <PasteRecipeForm
+          sourceUrl={sourceUrl}
+          reason={siteBlocked ? importRecipe.error?.message : undefined}
+          onImported={finish}
+        />
+      </>
     );
   }
 
@@ -105,10 +121,33 @@ function ImportForm({ folderId, onDone }: { folderId?: string; onDone: () => voi
   );
 }
 
+/** iPhone only: the fastest way in, so it leads the sheet. */
+function ShortcutCard({ onClose }: { onClose: () => void }) {
+  return (
+    <Link
+      to="/shortcut"
+      onClick={onClose}
+      className="mb-3 flex min-h-16 items-center gap-4 rounded-2xl border border-accent/40 bg-accent/10 p-4 transition-colors hover:border-accent"
+    >
+      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-bg">
+        <Share className="size-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold">Save from Safari</span>
+        <span className="block text-sm text-muted">
+          Works on any recipe site. Set up the iPhone Shortcut in a minute.
+        </span>
+      </span>
+      <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
+    </Link>
+  );
+}
+
 export default function AddRecipeSheet({ open, onClose, folderId }: AddRecipeSheetProps) {
   const finish = useFinishImport(folderId, onClose);
   return (
     <Sheet open={open} onClose={onClose} title="Add a recipe">
+      {isIOS() && <ShortcutCard onClose={onClose} />}
       <Link
         to={folderId ? `/recipes/new?folder=${folderId}` : "/recipes/new"}
         onClick={onClose}
